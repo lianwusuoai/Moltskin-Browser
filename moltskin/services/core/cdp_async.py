@@ -249,15 +249,23 @@ class _AsyncLoopbackWebSocket:
 class AsyncCDPBrowserSession:
     """Short-lived non-blocking asyncio CDP session against a local Chromium profile."""
 
-    def __init__(self, profile_dir: str | Path, timeout: float = 30.0):
+    def __init__(
+        self,
+        profile_dir: str | Path,
+        timeout: float = 30.0,
+        *,
+        endpoint_timeout: float | None = None,
+    ):
         self.profile_dir = Path(profile_dir)
         self.timeout = max(0.5, float(timeout))
+        self._endpoint_timeout = min(self.timeout, 5.0) if endpoint_timeout is None else max(0.2, float(endpoint_timeout))
         self._ws: _AsyncLoopbackWebSocket | None = None
         self._next_id = 0
         self._dialogs: _InputDialogs | None = None
+        self._isolated_worlds: dict[str, int] = {}
 
     async def __aenter__(self) -> "AsyncCDPBrowserSession":
-        port, ws_path = await read_devtools_endpoint(self.profile_dir, timeout=min(self.timeout, 5.0))
+        port, ws_path = await read_devtools_endpoint(self.profile_dir, timeout=self._endpoint_timeout)
         self._ws = await _AsyncLoopbackWebSocket.connect(port, ws_path, timeout=self.timeout)
         return self
 
@@ -311,40 +319,60 @@ class AsyncCDPBrowserSession:
     ) -> dict[str, Any]:
         assert self._ws is not None
         call_id = await self.send_async(method, params, session_id=session_id)
-        while True:
-            try:
-                incoming = await self._ws.recv_json()
-            except (OSError, CDPError) as exc:
+        call_deadline = time.monotonic() + max(0.5, float(getattr(self, "timeout", 30.0)))
+        has_deadline_attr = hasattr(self._ws, "read_deadline")
+        prev_deadline = getattr(self._ws, "read_deadline", None) if has_deadline_attr else None
+        if has_deadline_attr:
+            self._ws.read_deadline = min(prev_deadline, call_deadline) if prev_deadline is not None else call_deadline
+        try:
+            while True:
+                if time.monotonic() >= call_deadline:
+                    if self._dialogs is not None and self._dialogs.recovery_deadline is not None:
+                        raise self._dialogs.unexpected_error()
+                    raise CDPError("CDP_TIMEOUT", "等待浏览器调试响应超时", 504)
+                try:
+                    incoming = await self._ws.recv_json()
+                except (OSError, CDPError) as exc:
+                    if self._dialogs is not None and self._dialogs.recovery_deadline is not None:
+                        raise self._dialogs.unexpected_error() from exc
+                    raise
+                if self._dialogs is not None:
+                    reply = self._dialogs.reply_for(incoming)
+                    if reply is not None:
+                        try:
+                            reply_id = await self.send_async(
+                                "Page.handleJavaScriptDialog", reply, session_id=self._dialogs.session_id,
+                            )
+                        except (OSError, CDPError) as exc:
+                            if self._dialogs.mode not in ("accept", "dismiss"):
+                                raise self._dialogs.unexpected_error() from exc
+                            raise
+                        deadline = self._dialogs.track_reply(reply_id)
+                        if deadline is not None and has_deadline_attr:
+                            self._ws.read_deadline = min(self._ws.read_deadline or deadline, deadline)
+                        continue
+                    if self._dialogs.consume_recovery(incoming, call_id):
+                        continue
+                if incoming.get("id") != call_id:
+                    continue
+                if "error" in incoming:
+                    err = incoming["error"] or {}
+                    raise CDPError(
+                        "CDP_COMMAND_ERROR",
+                        f"{method} 调用失败：{err.get('message', err)}",
+                        422,
+                    )
+                return incoming.get("result") or {}
+        finally:
+            if has_deadline_attr:
                 if self._dialogs is not None and self._dialogs.recovery_deadline is not None:
-                    raise self._dialogs.unexpected_error() from exc
-                raise
-            if self._dialogs is not None:
-                reply = self._dialogs.reply_for(incoming)
-                if reply is not None:
-                    try:
-                        reply_id = await self.send_async(
-                            "Page.handleJavaScriptDialog", reply, session_id=self._dialogs.session_id,
-                        )
-                    except (OSError, CDPError) as exc:
-                        if self._dialogs.mode not in ("accept", "dismiss"):
-                            raise self._dialogs.unexpected_error() from exc
-                        raise
-                    deadline = self._dialogs.track_reply(reply_id)
-                    if deadline is not None:
-                        self._ws.read_deadline = min(self._ws.read_deadline or deadline, deadline)
-                    continue
-                if self._dialogs.consume_recovery(incoming, call_id):
-                    continue
-            if incoming.get("id") != call_id:
-                continue
-            if "error" in incoming:
-                err = incoming["error"] or {}
-                raise CDPError(
-                    "CDP_COMMAND_ERROR",
-                    f"{method} 调用失败：{err.get('message', err)}",
-                    422,
-                )
-            return incoming.get("result") or {}
+                    self._ws.read_deadline = (
+                        min(prev_deadline, self._dialogs.recovery_deadline)
+                        if prev_deadline is not None
+                        else self._dialogs.recovery_deadline
+                    )
+                else:
+                    self._ws.read_deadline = prev_deadline
 
     async def watch_input_dialogs(
         self, session_id: str, mode: str | None = None, prompt_text: str = "",
@@ -408,14 +436,13 @@ class AsyncCDPBrowserSession:
                 pass
         return sid, target
 
-    async def eval_isolated(
-        self,
-        session_id: str,
-        expression: str,
-        *,
-        await_promise: bool = True,
-        user_gesture: bool = False,
-    ) -> Any:
+    async def _ensure_isolated_world(self, session_id: str, *, force_refresh: bool = False) -> int:
+        worlds = getattr(self, "_isolated_worlds", None)
+        if worlds is None:
+            worlds = {}
+            self._isolated_worlds = worlds
+        if not force_refresh and session_id in worlds:
+            return worlds[session_id]
         tree = await self.call("Page.getFrameTree", session_id=session_id)
         frame_id = tree["frameTree"]["frame"]["id"]
         world = await self.call(
@@ -427,14 +454,40 @@ class AsyncCDPBrowserSession:
             },
             session_id=session_id,
         )
-        ctx_id = world["executionContextId"]
-        return await self._evaluate_in_context(
-            session_id,
-            expression,
-            context_id=ctx_id,
-            await_promise=await_promise,
-            user_gesture=user_gesture,
-        )
+        ctx_id = int(world["executionContextId"])
+        worlds[session_id] = ctx_id
+        return ctx_id
+
+    async def eval_isolated(
+        self,
+        session_id: str,
+        expression: str,
+        *,
+        await_promise: bool = True,
+        user_gesture: bool = False,
+    ) -> Any:
+        worlds = getattr(self, "_isolated_worlds", None) or {}
+        was_cached = session_id in worlds
+        ctx_id = await self._ensure_isolated_world(session_id)
+        try:
+            return await self._evaluate_in_context(
+                session_id,
+                expression,
+                context_id=ctx_id,
+                await_promise=await_promise,
+                user_gesture=user_gesture,
+            )
+        except CDPError as exc:
+            if was_cached and exc.code == "CDP_COMMAND_ERROR" and "context" in str(exc.message).lower():
+                ctx_id = await self._ensure_isolated_world(session_id, force_refresh=True)
+                return await self._evaluate_in_context(
+                    session_id,
+                    expression,
+                    context_id=ctx_id,
+                    await_promise=await_promise,
+                    user_gesture=user_gesture,
+                )
+            raise
 
     async def eval_main(
         self,
@@ -596,6 +649,8 @@ async def fill(
     humanize_input: bool | str | None = True,
     speed: float = 1.0,
     expected_origin: str = "",
+    dialog: str | None = None,
+    prompt_text: str = "",
 ) -> dict[str, Any]:
     if not selector:
         raise CDPError("MISSING_SELECTOR", "fill 需要提供 selector", 422)
@@ -611,6 +666,8 @@ async def fill(
                 humanize_input=humanize_input,
                 speed=speed,
                 expected_origin=expected_origin,
+                dialog=dialog,
+                prompt_text=prompt_text,
             ),
         )
 
@@ -759,6 +816,8 @@ async def press_key(
     humanize_input: bool | str | None = True,
     speed: float = 1.0,
     expected_origin: str = "",
+    dialog: str | None = None,
+    prompt_text: str = "",
 ) -> dict[str, Any]:
     async with AsyncCDPBrowserSession(profile_dir) as session:
         return await cdp_ops.run_async(
@@ -769,6 +828,36 @@ async def press_key(
                 humanize_input=humanize_input,
                 speed=speed,
                 expected_origin=expected_origin,
+                dialog=dialog,
+                prompt_text=prompt_text,
+            ),
+        )
+
+
+async def type_focused(
+    profile_dir: str | Path,
+    text: str,
+    *,
+    clear: bool = False,
+    submit: bool = False,
+    target_id: str = "",
+    speed: float = 1.15,
+    humanize_input: bool | str | None = True,
+    dialog: str | None = None,
+    prompt_text: str = "",
+) -> dict[str, Any]:
+    async with AsyncCDPBrowserSession(profile_dir) as session:
+        return await cdp_ops.run_async(
+            session,
+            cdp_ops.type_focused_op(
+                text,
+                clear=clear,
+                submit=submit,
+                target_id=target_id,
+                speed=speed,
+                humanize_input=humanize_input,
+                dialog=dialog,
+                prompt_text=prompt_text,
             ),
         )
 
@@ -953,6 +1042,7 @@ _SYNC_ORIGINALS: dict[str, Any] = {
         "fill",
         "set_file_input",
         "press_key",
+        "type_focused",
         "handle_dialog",
         "set_download_dir",
         "download_click",
@@ -980,6 +1070,7 @@ _ASYNC_HANDLERS: dict[str, Any] = {
     "fill": fill,
     "set_file_input": set_file_input,
     "press_key": press_key,
+    "type_focused": type_focused,
     "handle_dialog": handle_dialog,
     "set_download_dir": set_download_dir,
     "download_click": download_click,

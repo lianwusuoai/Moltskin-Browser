@@ -11,8 +11,6 @@ import time
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-from moltskin.input_mode import resolve_input_mode
-
 from . import cdp
 
 SOCIAL_PLATFORMS: dict[str, dict[str, str]] = {
@@ -998,36 +996,12 @@ def paste_as_human_typing(
             "length": len(text),
         }
 
-    with cdp.CDPBrowserSession(profile_dir) as session:
-        sid, target = session.attach_page(target_id)
-        try:
-            decision = resolve_input_mode(str(target.get("url") or ""), mode=humanize_input, default="auto")
-        except ValueError as exc:
-            raise cdp.CDPError("INVALID_INPUT_MODE", str(exc), 422) from exc
-        use_human = decision.humanized
-        if clear:
-            cdp._trusted_clear_focused(session, sid, humanized=use_human)
-        if not use_human:
-            session.call("Input.insertText", {"text": text}, session_id=sid)
-            keystrokes = 1
-        elif len(text) <= 400:
-            keystrokes = cdp._dispatch_typing_plan(session, sid, text, speed=speed)
-        else:
-            # Chunk longer essays into natural sentence-sized bursts with brief pauses
-            keystrokes = 0
-            for idx in range(0, len(text), 120):
-                chunk = text[idx : idx + 120]
-                keystrokes += cdp._dispatch_typing_plan(session, sid, chunk, speed=max(speed, 1.8))
-        if submit:
-            if use_human:
-                time.sleep(0.05)
-            cdp._dispatch_key(session, sid, "Enter", humanized=use_human, speed=speed)
-        return {
-            "target_id": target["target_id"],
-            "typed": True,
-            "length": len(text),
-            "keystrokes": keystrokes,
-            "humanized": use_human,
-            "input_mode": decision.mode,
-            "input_mode_reason": decision.reason,
-        }
+    return cdp.type_focused(
+        profile_dir,
+        text,
+        clear=clear,
+        submit=submit,
+        target_id=target_id,
+        speed=speed,
+        humanize_input=humanize_input,
+    )

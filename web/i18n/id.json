@@ -5548,7 +5548,9 @@
     "，可核对请求头和网页读到的 UA。": ", untuk memeriksa header permintaan dan UA yang dibaca halaman.",
     "，多账号高频并发易关联风控": ", konkurensi multi-akun frekuensi tinggi berisiko memicu deteksi keterkaitan",
     "，当前支持 1 至": ", saat ini mendukung 1 hingga",
-    "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", pilih versi utama yang sama atau lebih baru. Buat profil baru untuk menguji kernel lama."
+    "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", pilih versi utama yang sama atau lebih baru. Buat profil baru untuk menguji kernel lama.",
+    "指纹实测与 Antigravity / Codex / Claude MCP": "Uji Sidik Jari & Antigravity / Codex / Claude MCP",
+    "可核对请求头与硬件读数。外部编程智能体（Antigravity、Codex、Claude Code、Cursor、Windsurf）可通过内置 MCP Server 调用全部 71 个无痕操控工具：": "Periksa header permintaan & pembacaan perangkat keras. Agen pemrograman eksternal (Antigravity, Codex, Claude Code, Cursor, Windsurf) dapat memanggil seluruh 71 alat kontrol siluman melalui MCP Server bawaan:"
   },
   "tpl": [
     [

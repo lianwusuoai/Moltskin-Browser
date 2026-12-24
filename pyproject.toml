@@ -75,7 +75,7 @@ include = ["moltskin*"]
 exclude = ["tests*", "docs*", "release*", "dist*", "data*", "platforms*", "chromium*", "extensions*"]
 
 [tool.setuptools.package-data]
-moltskin = ["agent_skills/*.md"]
+moltskin = ["agent_skills/*.md", "_skills/moltskin-browser/SKILL.md"]
 "moltskin._chromium" = ["kernels_catalog.json", "upstream.json"]
 "moltskin.plugins.ai_accounts" = ["web/styles/*.css", "web/js/*.js", "web/partials/*.html", "web/assets/*"]
 "moltskin.plugins.ai_web" = ["web/js/*.js", "web/partials/*.html"]

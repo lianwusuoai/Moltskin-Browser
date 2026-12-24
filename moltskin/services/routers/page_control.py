@@ -6,6 +6,7 @@ import asyncio
 from contextlib import asynccontextmanager
 import json
 from pathlib import Path
+from urllib.parse import urlparse
 from weakref import WeakValueDictionary
 import time
 from typing import Any
@@ -20,6 +21,38 @@ from ..core.profile_helpers import _raise_cdp_error
 
 router = APIRouter()
 
+# Per-(profile_id, target_id) lock to serialize mutating CDP input/navigation calls
+# when multiple external/internal agents target the same profile/tab concurrently.
+_tab_locks: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
+
+
+@asynccontextmanager
+async def _tab_slot(profile_id: str, target_id: str = ""):
+    key = (profile_id, (target_id or "").strip() or "__default__")
+    lock = _tab_locks.setdefault(key, asyncio.Lock())
+    async with lock:
+        yield
+
+
+def _enforce_navigation_url_policy(request: Request | None, url: str) -> None:
+    """Block dangerous non-HTTP schemes (file://, javascript:, chrome://) for scoped/non-master tokens."""
+    raw = (url or "").strip()
+    if not raw or raw.lower() == "about:blank":
+        return
+    auth = getattr(getattr(request, "state", None), "auth", None) if request is not None else None
+    if auth is None or auth.is_master or "admin" in auth.scopes or "evaluate" in auth.scopes:
+        return
+    parsed = urlparse(raw)
+    scheme = (parsed.scheme or "").lower()
+    if scheme and scheme not in ("http", "https"):
+        raise HTTPException(
+            403,
+            detail={
+                "code": "URL_SCHEME_BLOCKED",
+                "message": f"受限 token 不允许导航到 {scheme}:// 协议（仅允许 http/https/about:blank）",
+            },
+        )
+
 
 def _payload_input_mode(body: dict[str, Any] | None) -> str:
     try:
@@ -30,6 +63,10 @@ def _payload_input_mode(body: dict[str, Any] | None) -> str:
 
 def _running_chromium_dir(profile_id: str):
     return profile_helpers._running_chromium_dir(profile_id)
+
+
+async def _running_chromium_dir_async(profile_id: str):
+    return await asyncio.to_thread(_running_chromium_dir, profile_id)
 
 
 @router.get("/api/v1/profiles/{profile_id}/cdp")
@@ -58,7 +95,7 @@ def get_profile_cdp_endpoint(profile_id: str, timeout: float = 5.0):
 
 @router.get("/api/v1/profiles/{profile_id}/pages")
 async def list_profile_pages(profile_id: str):
-    directory = _running_chromium_dir(profile_id)
+    directory = await _running_chromium_dir_async(profile_id)
     try:
         return {"data": {"pages": await cdp_async.dispatch("list_pages", directory)}}
     except cdp.CDPError as exc:
@@ -66,10 +103,11 @@ async def list_profile_pages(profile_id: str):
 
 
 @router.post("/api/v1/profiles/{profile_id}/pages", status_code=201)
-async def create_profile_page(profile_id: str, payload: dict[str, Any] | None = None):
-    directory = _running_chromium_dir(profile_id)
+async def create_profile_page(profile_id: str, request: Request, payload: dict[str, Any] | None = None):
     body = payload or {}
     url = str(body.get("url") or "about:blank")
+    _enforce_navigation_url_policy(request, url)
+    directory = await _running_chromium_dir_async(profile_id)
     background = bool(body.get("background", False))
     try:
         return {"data": await cdp_async.dispatch("new_page", directory, url=url, background=background)}
@@ -79,7 +117,7 @@ async def create_profile_page(profile_id: str, payload: dict[str, Any] | None = 
 
 @router.post("/api/v1/profiles/{profile_id}/pages/activate")
 async def activate_profile_page(profile_id: str, payload: dict[str, Any] | None = None):
-    directory = _running_chromium_dir(profile_id)
+    directory = await _running_chromium_dir_async(profile_id)
     body = payload or {}
     try:
         return {"data": await cdp_async.dispatch("activate_page", directory, target_id=str(body.get("target_id") or ""))}
@@ -89,7 +127,7 @@ async def activate_profile_page(profile_id: str, payload: dict[str, Any] | None 
 
 @router.delete("/api/v1/profiles/{profile_id}/pages/{target_id}")
 async def close_profile_page(profile_id: str, target_id: str):
-    directory = _running_chromium_dir(profile_id)
+    directory = await _running_chromium_dir_async(profile_id)
     try:
         return {"data": await cdp_async.dispatch("close_page", directory, target_id)}
     except cdp.CDPError as exc:
@@ -97,26 +135,30 @@ async def close_profile_page(profile_id: str, target_id: str):
 
 
 @router.post("/api/v1/profiles/{profile_id}/pages/navigate")
-async def navigate_profile_page(profile_id: str, payload: dict[str, Any]):
-    directory = _running_chromium_dir(profile_id)
+async def navigate_profile_page(profile_id: str, request: Request, payload: dict[str, Any]):
+    url = str(payload.get("url") or "")
+    _enforce_navigation_url_policy(request, url)
+    directory = await _running_chromium_dir_async(profile_id)
+    tid = str(payload.get("target_id") or "")
     try:
-        return {
-            "data": await cdp_async.dispatch(
-                "navigate",
-                directory,
-                str(payload.get("url") or ""),
-                target_id=str(payload.get("target_id") or ""),
-                wait_until=str(payload.get("wait_until") or "load"),
-                timeout=float(payload.get("timeout") or 30.0),
-            )
-        }
+        async with _tab_slot(profile_id, tid):
+            return {
+                "data": await cdp_async.dispatch(
+                    "navigate",
+                    directory,
+                    url,
+                    target_id=tid,
+                    wait_until=str(payload.get("wait_until") or "load"),
+                    timeout=float(payload.get("timeout") or 30.0),
+                )
+            }
     except cdp.CDPError as exc:
         _raise_cdp_error(exc)
 
 
 @router.post("/api/v1/profiles/{profile_id}/pages/snapshot")
 async def snapshot_profile_page(profile_id: str, payload: dict[str, Any] | None = None):
-    directory = _running_chromium_dir(profile_id)
+    directory = await _running_chromium_dir_async(profile_id)
     body = payload or {}
     try:
         return {
@@ -137,56 +179,69 @@ async def snapshot_profile_page(profile_id: str, payload: dict[str, Any] | None 
 
 @router.post("/api/v1/profiles/{profile_id}/pages/click")
 async def click_profile_page(profile_id: str, payload: dict[str, Any]):
-    directory = _running_chromium_dir(profile_id)
+    directory = await _running_chromium_dir_async(profile_id)
     selector = payload.get("selector")
     x = payload.get("x")
     y = payload.get("y")
     dialog = payload.get("dialog")
+    tid = str(payload.get("target_id") or "")
     try:
-        return {
-            "data": await cdp_async.dispatch(
-                "click",
-                directory,
-                str(selector) if selector is not None else None,
-                x=float(x) if x is not None else None,
-                y=float(y) if y is not None else None,
-                target_id=str(payload.get("target_id") or ""),
-                button=str(payload.get("button") or "left"),
-                click_count=int(payload.get("click_count") or 1),
-                humanize_input=_payload_input_mode(payload),
-                speed=float(payload.get("speed") or 1.0),
-                dialog=str(dialog) if dialog is not None else None,
-                prompt_text=str(payload.get("prompt_text") or ""),
-            )
-        }
+        async with _tab_slot(profile_id, tid):
+            return {
+                "data": await cdp_async.dispatch(
+                    "click",
+                    directory,
+                    str(selector) if selector is not None else None,
+                    x=float(x) if x is not None else None,
+                    y=float(y) if y is not None else None,
+                    target_id=tid,
+                    button=str(payload.get("button") or "left"),
+                    click_count=int(payload.get("click_count") or 1),
+                    humanize_input=_payload_input_mode(payload),
+                    speed=float(payload.get("speed") or 1.0),
+                    dialog=str(dialog) if dialog is not None else None,
+                    prompt_text=str(payload.get("prompt_text") or ""),
+                )
+            }
     except cdp.CDPError as exc:
         _raise_cdp_error(exc)
 
 
 @router.post("/api/v1/profiles/{profile_id}/pages/fill")
 async def fill_profile_page(profile_id: str, payload: dict[str, Any]):
-    directory = _running_chromium_dir(profile_id)
+    directory = await _running_chromium_dir_async(profile_id)
+    tid = str(payload.get("target_id") or "")
+    dialog = payload.get("dialog")
+    kwargs: dict[str, Any] = {
+        "target_id": tid,
+        "clear": bool(payload.get("clear", True)),
+        "submit": bool(payload.get("submit", False)),
+        "humanize_input": _payload_input_mode(payload),
+        "speed": float(payload.get("speed") or 1.0),
+    }
+    if payload.get("expected_origin"):
+        kwargs["expected_origin"] = str(payload.get("expected_origin") or "")
+    if dialog is not None:
+        kwargs["dialog"] = str(dialog)
+        kwargs["prompt_text"] = str(payload.get("prompt_text") or "")
     try:
-        return {
-            "data": await cdp_async.dispatch(
-                "fill",
-                directory,
-                str(payload.get("selector") or ""),
-                str(payload.get("value") if payload.get("value") is not None else ""),
-                target_id=str(payload.get("target_id") or ""),
-                clear=bool(payload.get("clear", True)),
-                submit=bool(payload.get("submit", False)),
-                humanize_input=_payload_input_mode(payload),
-                speed=float(payload.get("speed") or 1.0),
-            )
-        }
+        async with _tab_slot(profile_id, tid):
+            return {
+                "data": await cdp_async.dispatch(
+                    "fill",
+                    directory,
+                    str(payload.get("selector") or ""),
+                    str(payload.get("value") if payload.get("value") is not None else ""),
+                    **kwargs,
+                )
+            }
     except cdp.CDPError as exc:
         _raise_cdp_error(exc)
 
 
 @router.post("/api/v1/profiles/{profile_id}/pages/upload")
 async def upload_profile_page_files(profile_id: str, payload: dict[str, Any]):
-    directory = _running_chromium_dir(profile_id)
+    directory = await _running_chromium_dir_async(profile_id)
     raw_files = payload.get("files") or payload.get("file_paths") or []
     if isinstance(raw_files, str):
         raw_files = [raw_files]
@@ -199,42 +254,56 @@ async def upload_profile_page_files(profile_id: str, payload: dict[str, Any]):
             resolved_files.extend(social_ops.resolve_media_local_paths([s]))
         else:
             resolved_files.append(s)
+    tid = str(payload.get("target_id") or "")
     try:
-        return {
-            "data": await cdp_async.dispatch(
-                "set_file_input",
-                directory,
-                resolved_files,
-                selector=str(payload.get("selector") or "input[type='file']"),
-                target_id=str(payload.get("target_id") or ""),
-            )
-        }
+        async with _tab_slot(profile_id, tid):
+            return {
+                "data": await cdp_async.dispatch(
+                    "set_file_input",
+                    directory,
+                    resolved_files,
+                    selector=str(payload.get("selector") or "input[type='file']"),
+                    target_id=tid,
+                )
+            }
     except cdp.CDPError as exc:
         _raise_cdp_error(exc)
 
 
 @router.post("/api/v1/profiles/{profile_id}/pages/press")
 async def press_profile_page(profile_id: str, payload: dict[str, Any]):
-    directory = _running_chromium_dir(profile_id)
+    directory = await _running_chromium_dir_async(profile_id)
+    tid = str(payload.get("target_id") or "")
+    dialog = payload.get("dialog")
+    kwargs: dict[str, Any] = {
+        "target_id": tid,
+        "humanize_input": _payload_input_mode(payload),
+        "speed": float(payload.get("speed") or 1.0),
+    }
+    if payload.get("expected_origin"):
+        kwargs["expected_origin"] = str(payload.get("expected_origin") or "")
+    if dialog is not None:
+        kwargs["dialog"] = str(dialog)
+        kwargs["prompt_text"] = str(payload.get("prompt_text") or "")
     try:
-        return {
-            "data": await cdp_async.dispatch(
-                "press_key",
-                directory,
-                str(payload.get("key") or ""),
-                target_id=str(payload.get("target_id") or ""),
-                humanize_input=_payload_input_mode(payload),
-                speed=float(payload.get("speed") or 1.0),
-            )
-        }
+        async with _tab_slot(profile_id, tid):
+            return {
+                "data": await cdp_async.dispatch(
+                    "press_key",
+                    directory,
+                    str(payload.get("key") or ""),
+                    **kwargs,
+                )
+            }
     except cdp.CDPError as exc:
         _raise_cdp_error(exc)
 
 
 @router.post("/api/v1/profiles/{profile_id}/pages/dialog")
 async def handle_profile_page_dialog(profile_id: str, payload: dict[str, Any] | None = None):
-    directory = _running_chromium_dir(profile_id)
+    directory = await _running_chromium_dir_async(profile_id)
     body = payload or {}
+    tid = str(body.get("target_id") or "")
     try:
         return {
             "data": await cdp_async.dispatch(
@@ -242,7 +311,7 @@ async def handle_profile_page_dialog(profile_id: str, payload: dict[str, Any] | 
                 directory,
                 accept=bool(body.get("accept", True)),
                 prompt_text=str(body.get("prompt_text") or ""),
-                target_id=str(body.get("target_id") or ""),
+                target_id=tid,
             )
         }
     except cdp.CDPError as exc:
@@ -419,21 +488,23 @@ async def screenshot_profile_page(profile_id: str, payload: dict[str, Any] | Non
 
 @router.post("/api/v1/profiles/{profile_id}/pages/move")
 async def move_profile_mouse(profile_id: str, payload: dict[str, Any]):
-    directory = _running_chromium_dir(profile_id)
+    directory = await _running_chromium_dir_async(profile_id)
     if payload.get("x") is None or payload.get("y") is None:
         raise HTTPException(422, detail={"code": "MISSING_COORDS", "message": "move 需要提供 x 和 y 坐标"})
+    tid = str(payload.get("target_id") or "")
     try:
-        return {
-            "data": await cdp_async.dispatch(
-                "move_mouse",
-                directory,
-                float(payload["x"]),
-                float(payload["y"]),
-                target_id=str(payload.get("target_id") or ""),
-                humanize_input=_payload_input_mode(payload),
-                speed=float(payload.get("speed") or 1.0),
-            )
-        }
+        async with _tab_slot(profile_id, tid):
+            return {
+                "data": await cdp_async.dispatch(
+                    "move_mouse",
+                    directory,
+                    float(payload["x"]),
+                    float(payload["y"]),
+                    target_id=tid,
+                    humanize_input=_payload_input_mode(payload),
+                    speed=float(payload.get("speed") or 1.0),
+                )
+            }
     except cdp.CDPError as exc:
         _raise_cdp_error(exc)
 
@@ -555,83 +626,89 @@ def stop_profile_live_view(profile_id: str, force: bool = False):
 
 @router.post("/api/v1/profiles/{profile_id}/pages/hover")
 async def hover_profile_page(profile_id: str, payload: dict[str, Any]):
-    directory = _running_chromium_dir(profile_id)
+    directory = await _running_chromium_dir_async(profile_id)
     selector = payload.get("selector")
     x = payload.get("x")
     y = payload.get("y")
+    tid = str(payload.get("target_id") or "")
     try:
-        return {
-            "data": await cdp_async.dispatch(
-                "hover",
-                directory,
-                str(selector) if selector is not None else None,
-                x=float(x) if x is not None else None,
-                y=float(y) if y is not None else None,
-                target_id=str(payload.get("target_id") or ""),
-                humanize_input=_payload_input_mode(payload),
-                speed=float(payload.get("speed") or 1.0),
-            )
-        }
+        async with _tab_slot(profile_id, tid):
+            return {
+                "data": await cdp_async.dispatch(
+                    "hover",
+                    directory,
+                    str(selector) if selector is not None else None,
+                    x=float(x) if x is not None else None,
+                    y=float(y) if y is not None else None,
+                    target_id=tid,
+                    humanize_input=_payload_input_mode(payload),
+                    speed=float(payload.get("speed") or 1.0),
+                )
+            }
     except cdp.CDPError as exc:
         _raise_cdp_error(exc)
 
 
 @router.post("/api/v1/profiles/{profile_id}/pages/drag")
 async def drag_profile_page(profile_id: str, payload: dict[str, Any]):
-    directory = _running_chromium_dir(profile_id)
+    directory = await _running_chromium_dir_async(profile_id)
     src_sel = payload.get("source_selector")
     tgt_sel = payload.get("target_selector")
     sx, sy = payload.get("source_x"), payload.get("source_y")
     tx, ty = payload.get("target_x"), payload.get("target_y")
+    tid = str(payload.get("target_id") or "")
     try:
-        return {
-            "data": await cdp_async.dispatch(
-                "drag",
-                directory,
-                source_selector=str(src_sel) if src_sel else None,
-                target_selector=str(tgt_sel) if tgt_sel else None,
-                source_x=float(sx) if sx is not None else None,
-                source_y=float(sy) if sy is not None else None,
-                target_x=float(tx) if tx is not None else None,
-                target_y=float(ty) if ty is not None else None,
-                target_id=str(payload.get("target_id") or ""),
-                humanize_input=_payload_input_mode(payload),
-                speed=float(payload.get("speed") or 1.0),
-            )
-        }
+        async with _tab_slot(profile_id, tid):
+            return {
+                "data": await cdp_async.dispatch(
+                    "drag",
+                    directory,
+                    source_selector=str(src_sel) if src_sel else None,
+                    target_selector=str(tgt_sel) if tgt_sel else None,
+                    source_x=float(sx) if sx is not None else None,
+                    source_y=float(sy) if sy is not None else None,
+                    target_x=float(tx) if tx is not None else None,
+                    target_y=float(ty) if ty is not None else None,
+                    target_id=tid,
+                    humanize_input=_payload_input_mode(payload),
+                    speed=float(payload.get("speed") or 1.0),
+                )
+            }
     except cdp.CDPError as exc:
         _raise_cdp_error(exc)
 
 
 @router.post("/api/v1/profiles/{profile_id}/pages/scroll")
 async def scroll_profile_page(profile_id: str, payload: dict[str, Any] | None = None):
-    directory = _running_chromium_dir(profile_id)
+    directory = await _running_chromium_dir_async(profile_id)
     body = payload or {}
     selector = body.get("selector")
     x = body.get("x")
     y = body.get("y")
+    tid = str(body.get("target_id") or "")
     try:
-        return {
-            "data": await cdp_async.dispatch(
-                "scroll",
-                directory,
-                delta_x=float(body.get("delta_x", 0.0)),
-                delta_y=float(body.get("delta_y", 600.0)),
-                selector=str(selector) if selector else None,
-                x=float(x) if x is not None else None,
-                y=float(y) if y is not None else None,
-                target_id=str(body.get("target_id") or ""),
-                humanize_input=_payload_input_mode(body),
-                speed=float(body.get("speed") or 1.0),
-            )
-        }
+        async with _tab_slot(profile_id, tid):
+            return {
+                "data": await cdp_async.dispatch(
+                    "scroll",
+                    directory,
+                    delta_x=float(body.get("delta_x", 0.0)),
+                    delta_y=float(body.get("delta_y", 600.0)),
+                    selector=str(selector) if selector else None,
+                    x=float(x) if x is not None else None,
+                    y=float(y) if y is not None else None,
+                    target_id=tid,
+                    humanize_input=_payload_input_mode(body),
+                    speed=float(body.get("speed") or 1.0),
+                )
+            }
     except cdp.CDPError as exc:
         _raise_cdp_error(exc)
 
 
 @router.post("/api/v1/profiles/{profile_id}/pages/wait")
 async def wait_profile_page(profile_id: str, payload: dict[str, Any]):
-    directory = _running_chromium_dir(profile_id)
+    directory = await _running_chromium_dir_async(profile_id)
     try:
         return {
             "data": await cdp_async.dispatch(
@@ -651,40 +728,46 @@ async def wait_profile_page(profile_id: str, payload: dict[str, Any]):
 
 @router.post("/api/v1/profiles/{profile_id}/pages/history")
 async def history_profile_page(profile_id: str, payload: dict[str, Any]):
-    directory = _running_chromium_dir(profile_id)
+    directory = await _running_chromium_dir_async(profile_id)
+    tid = str(payload.get("target_id") or "")
     try:
-        return {
-            "data": await cdp_async.dispatch(
-                "navigate_history",
-                directory,
-                str(payload.get("action") or "back"),
-                target_id=str(payload.get("target_id") or ""),
-                timeout=float(payload.get("timeout") or 15.0),
-            )
-        }
+        async with _tab_slot(profile_id, tid):
+            return {
+                "data": await cdp_async.dispatch(
+                    "navigate_history",
+                    directory,
+                    str(payload.get("action") or "back"),
+                    target_id=tid,
+                    timeout=float(payload.get("timeout") or 15.0),
+                )
+            }
     except cdp.CDPError as exc:
         _raise_cdp_error(exc)
 
 
 @router.post("/api/v1/profiles/{profile_id}/pages/capture-network")
-async def capture_profile_page_network(profile_id: str, payload: dict[str, Any]):
-    directory = _running_chromium_dir(profile_id)
+async def capture_profile_page_network(profile_id: str, request: Request, payload: dict[str, Any]):
+    url = str(payload.get("url") or "")
+    _enforce_navigation_url_policy(request, url)
+    directory = await _running_chromium_dir_async(profile_id)
     raw_pats = payload.get("url_patterns") or []
     if isinstance(raw_pats, str):
         raw_pats = [raw_pats]
+    tid = str(payload.get("target_id") or "")
     try:
-        return {
-            "data": await cdp_async.dispatch(
-                "capture_network_json",
-                directory,
-                str(payload.get("url") or ""),
-                [str(p) for p in raw_pats if str(p).strip()],
-                target_id=str(payload.get("target_id") or ""),
-                timeout=float(payload.get("timeout") or 8.0),
-                min_captures=int(payload.get("min_captures") or 1),
-                max_captures=int(payload.get("max_captures") or 6),
-                settle_seconds=float(payload.get("settle_seconds") if payload.get("settle_seconds") is not None else 0.35),
-            )
-        }
+        async with _tab_slot(profile_id, tid):
+            return {
+                "data": await cdp_async.dispatch(
+                    "capture_network_json",
+                    directory,
+                    url,
+                    [str(p) for p in raw_pats if str(p).strip()],
+                    target_id=tid,
+                    timeout=float(payload.get("timeout") or 8.0),
+                    min_captures=int(payload.get("min_captures") or 1),
+                    max_captures=int(payload.get("max_captures") or 6),
+                    settle_seconds=float(payload.get("settle_seconds") if payload.get("settle_seconds") is not None else 0.35),
+                )
+            }
     except cdp.CDPError as exc:
         _raise_cdp_error(exc)

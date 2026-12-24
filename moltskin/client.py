@@ -122,7 +122,7 @@ def _resolve_default_connection(
 
 
 def detect_caller_agent(explicit: str | None = None) -> str:
-    """Auto-detect which external AI agent (Antigravity / Claude / Codex / Cursor) is driving Moltskin."""
+    """Auto-detect which external AI agent (Antigravity / Claude / Codex / Cursor / Windsurf / OpenClaw) is driving Moltskin."""
     raw = (explicit or os.environ.get("MOLTSKIN_AGENT_CLIENT") or "").strip().lower()
     if raw:
         return raw
@@ -134,6 +134,10 @@ def detect_caller_agent(explicit: str | None = None) -> str:
         return "codex"
     if os.environ.get("CURSOR_AGENT") or os.environ.get("CURSOR_TRACE_ID"):
         return "cursor"
+    if os.environ.get("WINDSURF_AGENT") or os.environ.get("CODEIUM_AGENT"):
+        return "windsurf"
+    if os.environ.get("OPENCLAW_AGENT") or os.environ.get("OPENCLAW_SESSION"):
+        return "openclaw"
     return ""
 
 
@@ -205,25 +209,25 @@ class MoltskinClient:
         order: str = "desc",
         *,
         identity_only: bool = False,
+        include_personal: bool = False,
         page: int = 1,
     ) -> list[dict[str, Any]]:
-        data = self._request(
-            "GET",
-            "/profiles",
-            params={
-                "page": page,
-                "page_size": page_size,
-                "status": status,
-                "q": q,
-                "group_id": group_id,
-                "tag": tag,
-                "field": field,
-                "op": op,
-                "sort": sort,
-                "order": order,
-                "identity_only": identity_only,
-            },
-        )
+        params: dict[str, Any] = {
+            "page": page,
+            "page_size": page_size,
+            "status": status,
+            "q": q,
+            "group_id": group_id,
+            "tag": tag,
+            "field": field,
+            "op": op,
+            "sort": sort,
+            "order": order,
+            "identity_only": identity_only,
+        }
+        if include_personal:
+            params["include_personal"] = True
+        data = self._request("GET", "/profiles", params=params)
         return data["items"]
 
     def get_profile(self, profile_id: str) -> dict[str, Any]:
@@ -308,9 +312,14 @@ class MoltskinClient:
     def duplicate_profile(self, profile_id: str) -> dict[str, Any]:
         return self._request("POST", f"/profiles/{profile_id}/duplicate")
 
-    def get_default_browser(self) -> dict[str, Any]:
-        """Return the designated Default Main Browser state (auto-creating it if absent)."""
-        return self._request("GET", "/default-browser")
+    def get_default_browser(self, *, create_if_missing: bool = True) -> dict[str, Any]:
+        """Return the designated Default Main Browser state."""
+        params = None if create_if_missing else {"create_if_missing": "false"}
+        return self._request("GET", "/default-browser", params=params)
+
+    def focus_profile(self, profile_id: str) -> dict[str, Any]:
+        """Bring a running profile window to the OS foreground."""
+        return self._request("POST", f"/profiles/{profile_id}/focus")
 
     def set_default_browser(self, profile_id: str) -> dict[str, Any]:
         """Designate an existing non-store-guarded profile as the Default Main Browser."""
@@ -733,7 +742,7 @@ class MoltskinClient:
         self,
         profile_id: str,
         url: str,
-        url_patterns: list[str] | tuple[str, ...],
+        url_patterns: list[str] | tuple[str, ...] | str,
         *,
         target_id: str = "",
         timeout: float = 8.0,
@@ -741,12 +750,13 @@ class MoltskinClient:
         max_captures: int = 6,
         settle_seconds: float = 0.35,
     ) -> dict[str, Any]:
+        pats = [url_patterns] if isinstance(url_patterns, str) else list(url_patterns)
         return self._request(
             "POST",
             f"/profiles/{profile_id}/pages/capture-network",
             json={
                 "url": url,
-                "url_patterns": list(url_patterns),
+                "url_patterns": pats,
                 "target_id": target_id,
                 "timeout": timeout,
                 "min_captures": min_captures,

@@ -5548,7 +5548,9 @@
     "，可核对请求头和网页读到的 UA。": ", istek üstbilgilerini ve sayfada okunan UA'yı doğrulamak için.",
     "，多账号高频并发易关联风控": ", yüksek sıklıklı çoklu hesap eşzamanlılığı ilişkilendirme riski taşır",
     "，当前支持 1 至": ", şu anda 1 ila",
-    "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", aynı ana sürümü veya daha yenisini seçin. Eski çekirdekleri test etmek için yeni bir profil oluşturun."
+    "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", aynı ana sürümü veya daha yenisini seçin. Eski çekirdekleri test etmek için yeni bir profil oluşturun.",
+    "指纹实测与 Antigravity / Codex / Claude MCP": "Parmak İzi Kontrolü ve Antigravity / Codex / Claude MCP",
+    "可核对请求头与硬件读数。外部编程智能体（Antigravity、Codex、Claude Code、Cursor、Windsurf）可通过内置 MCP Server 调用全部 71 个无痕操控工具：": "İstek başlıklarını ve donanım okumalarını doğrulayabilirsiniz. Harici kodlama ajanları (Antigravity, Codex, Claude Code, Cursor, Windsurf), yerleşik MCP Sunucusu aracılığıyla 71 gizli otomasyon aracının tamamını çağırabilir:"
   },
   "tpl": [
     [

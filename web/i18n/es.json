@@ -5548,7 +5548,9 @@
     "，可核对请求头和网页读到的 UA。": ", para verificar los encabezados de solicitud y el UA leído por la página.",
     "，多账号高频并发易关联风控": ", la concurrencia de alta frecuencia entre múltiples cuentas conlleva riesgo de detección por vinculación",
     "，当前支持 1 至": ", actualmente admite de 1 a",
-    "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", selecciona la misma versión principal o una más reciente. Crea un nuevo perfil para probar núcleos anteriores."
+    "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", selecciona la misma versión principal o una más reciente. Crea un nuevo perfil para probar núcleos anteriores.",
+    "指纹实测与 Antigravity / Codex / Claude MCP": "Prueba de huella digital y MCP de Antigravity / Codex / Claude",
+    "可核对请求头与硬件读数。外部编程智能体（Antigravity、Codex、Claude Code、Cursor、Windsurf）可通过内置 MCP Server 调用全部 71 个无痕操控工具：": "Verifica las cabeceras de solicitud y lecturas de hardware. Los agentes de programación externos (Antigravity, Codex, Claude Code, Cursor, Windsurf) pueden invocar las 71 herramientas de automatización sigilosa mediante el servidor MCP integrado:"
   },
   "tpl": [
     [

@@ -122,6 +122,8 @@ echo "==> Copying Moltskin application code..."
 rsync -a --exclude '__pycache__' --exclude '*.pyc' "$ROOT/moltskin" "$APP_DIR/"
 rsync -a --exclude '__pycache__' --exclude '*.pyc' --exclude 'patches' "$ROOT/chromium" "$APP_DIR/"
 rsync -a --exclude '__pycache__' --exclude '*.pyc' "$ROOT/platforms" "$APP_DIR/"
+rsync -a --exclude '__pycache__' --exclude '*.pyc' "$ROOT/skills" "$APP_DIR/"
+[[ -f "$APP_DIR/skills/moltskin-browser/SKILL.md" ]] || { echo "ERROR: Missing skills/moltskin-browser/SKILL.md in deb staging" >&2; exit 1; }
 rsync -a --exclude '__pycache__' --exclude '*.pyc' "$ROOT/web" "$APP_DIR/"
 python3 "$ROOT/scripts/verify_panel_assets.py" "$APP_DIR/web"
 cp "$ROOT/run.py" "$ROOT/LICENSE" "$ROOT/NOTICE" "$APP_DIR/"

@@ -147,10 +147,11 @@ def test_default_browser_scoped_token_acl_and_zero_arg_cli_and_mcp(api, monkeypa
         return {"ok": True, "url": kw.get("json", {}).get("url", "")}
 
     monkeypatch.setattr(mcp_server, "_request", _fake_mcp_req)
+    mcp_server._DEFAULT_PROFILE_CACHE.clear()
     pages = mcp_server.list_pages()
     assert pages[0]["target_id"] == "t1"
-    assert mcp_calls[0] == ("POST", "/default-browser/launch")
-    assert mcp_calls[1] == ("GET", f"/profiles/{def_prof['id']}/pages")
+    assert ("POST", "/default-browser/launch") in mcp_calls
+    assert ("GET", f"/profiles/{def_prof['id']}/pages") in mcp_calls
 
     nav = mcp_server.navigate_page(url="https://moltskin.dev")
     assert nav["url"] == "https://moltskin.dev"

@@ -165,16 +165,17 @@ def dispatch_click_op(
         pdir = yield profile_dir()
         _emit_cursor(pdir, x, y, viewport_w, viewport_h, pressed=True)
         try:
-            yield call(
-                "Input.dispatchMouseEvent",
-                {"type": "mousePressed", "x": x, "y": y, "button": btn, "buttons": mask, "clickCount": clicks},
-                session_id=sid,
-            )
-            yield call(
-                "Input.dispatchMouseEvent",
-                {"type": "mouseReleased", "x": x, "y": y, "button": btn, "buttons": 0, "clickCount": clicks},
-                session_id=sid,
-            )
+            for idx in range(1, clicks + 1):
+                yield call(
+                    "Input.dispatchMouseEvent",
+                    {"type": "mousePressed", "x": x, "y": y, "button": btn, "buttons": mask, "clickCount": idx},
+                    session_id=sid,
+                )
+                yield call(
+                    "Input.dispatchMouseEvent",
+                    {"type": "mouseReleased", "x": x, "y": y, "button": btn, "buttons": 0, "clickCount": idx},
+                    session_id=sid,
+                )
         finally:
             _emit_cursor(pdir, x, y, viewport_w, viewport_h, pressed=False)
         return moves
@@ -218,46 +219,142 @@ def dispatch_click_op(
     return moves
 
 
+_MODIFIER_DEFS: dict[str, tuple[int, int, str, str]] = {
+    "alt": (1, 18, "Alt", "AltLeft"),
+    "option": (1, 18, "Alt", "AltLeft"),
+    "control": (2, 17, "Control", "ControlLeft"),
+    "ctrl": (2, 17, "Control", "ControlLeft"),
+    "meta": (4, 91, "Meta", "MetaLeft"),
+    "cmd": (4, 91, "Meta", "MetaLeft"),
+    "command": (4, 91, "Meta", "MetaLeft"),
+    "shift": (8, 16, "Shift", "ShiftLeft"),
+}
+
+
 def dispatch_key_op(sid: str, key: str, *, humanized: bool = True, speed: float = 1.0):
     dwell = (0.048 / max(0.25, min(float(speed or 1.0), 4.0))) if humanized else 0.0
-    if key in _KEY_DEFS:
-        vk, k_val, code = _KEY_DEFS[key]
-        down_params: dict[str, Any] = {
-            "type": "keyDown" if key in ("Enter", "Space") else "rawKeyDown",
-            "windowsVirtualKeyCode": vk,
-            "key": k_val,
-            "code": code,
-        }
-        if key == "Enter":
-            down_params["text"] = "\r"
-            down_params["unmodifiedText"] = "\r"
-        elif key == "Space":
-            down_params["text"] = " "
-            down_params["unmodifiedText"] = " "
-        yield call("Input.dispatchKeyEvent", down_params, session_id=sid)
-        if dwell > 0:
-            yield sleep(dwell)
+    raw = str(key or "").strip()
+    mod_bits = 0
+    pressed_mods: list[tuple[int, str, str]] = []
+    base_key = raw
+    if "+" in raw and len(raw) > 1:
+        parts = [p.strip() for p in raw.split("+") if p.strip()]
+        if len(parts) >= 2 and all(p.lower() in _MODIFIER_DEFS for p in parts[:-1]):
+            base_key = parts[-1]
+            for mod_name in parts[:-1]:
+                bit, m_vk, m_key, m_code = _MODIFIER_DEFS[mod_name.lower()]
+                if not (mod_bits & bit):
+                    mod_bits |= bit
+                    pressed_mods.append((m_vk, m_key, m_code))
+
+    # Press modifier keys before base key.
+    cur_mods = 0
+    for m_vk, m_key, m_code in pressed_mods:
+        bit = _MODIFIER_DEFS[m_key.lower()][0]
+        cur_mods |= bit
         yield call(
             "Input.dispatchKeyEvent",
-            {"type": "keyUp", "windowsVirtualKeyCode": vk, "key": k_val, "code": code},
+            {
+                "type": "rawKeyDown",
+                "windowsVirtualKeyCode": m_vk,
+                "key": m_key,
+                "code": m_code,
+                "modifiers": cur_mods,
+            },
             session_id=sid,
         )
-    elif len(key) == 1:
-        vk = ord(key.upper())
-        yield call(
-            "Input.dispatchKeyEvent",
-            {"type": "keyDown", "text": key, "unmodifiedText": key, "key": key, "windowsVirtualKeyCode": vk},
-            session_id=sid,
-        )
-        if dwell > 0:
-            yield sleep(dwell)
-        yield call(
-            "Input.dispatchKeyEvent",
-            {"type": "keyUp", "key": key, "windowsVirtualKeyCode": vk},
-            session_id=sid,
-        )
-    else:
-        raise CDPError("UNSUPPORTED_KEY", f"不支持的按键名称：{key}", 422)
+
+    try:
+        if base_key in _KEY_DEFS:
+            vk, k_val, code = _KEY_DEFS[base_key]
+            is_text_key = base_key in ("Enter", "Space") and not (mod_bits & (1 | 2 | 4))
+            down_params: dict[str, Any] = {
+                "type": "keyDown" if is_text_key else "rawKeyDown",
+                "windowsVirtualKeyCode": vk,
+                "key": k_val,
+                "code": code,
+                "modifiers": mod_bits,
+            }
+            if is_text_key and base_key == "Enter":
+                down_params["text"] = "\r"
+                down_params["unmodifiedText"] = "\r"
+            elif is_text_key and base_key == "Space":
+                down_params["text"] = " "
+                down_params["unmodifiedText"] = " "
+            yield call("Input.dispatchKeyEvent", down_params, session_id=sid)
+            if dwell > 0:
+                yield sleep(dwell)
+            yield call(
+                "Input.dispatchKeyEvent",
+                {"type": "keyUp", "windowsVirtualKeyCode": vk, "key": k_val, "code": code, "modifiers": mod_bits},
+                session_id=sid,
+            )
+        elif len(base_key) == 1:
+            mapped = humanize._map_physical_char(base_key)
+            if mapped is not None:
+                m_key, m_code, m_vk, _m_shift = mapped
+                is_chord = bool(mod_bits & (1 | 2 | 4))
+                down_params = {
+                    "type": "rawKeyDown" if is_chord else "keyDown",
+                    "windowsVirtualKeyCode": m_vk,
+                    "key": base_key,
+                    "code": m_code,
+                    "modifiers": mod_bits,
+                }
+                if not is_chord:
+                    down_params["text"] = base_key
+                    down_params["unmodifiedText"] = base_key.lower() if base_key.isalpha() else base_key
+                yield call("Input.dispatchKeyEvent", down_params, session_id=sid)
+                if dwell > 0:
+                    yield sleep(dwell)
+                yield call(
+                    "Input.dispatchKeyEvent",
+                    {
+                        "type": "keyUp",
+                        "windowsVirtualKeyCode": m_vk,
+                        "key": base_key,
+                        "code": m_code,
+                        "modifiers": mod_bits,
+                    },
+                    session_id=sid,
+                )
+            else:
+                vk = ord(base_key.upper()) if base_key.isalnum() else 0
+                down_params = {
+                    "type": "rawKeyDown" if (mod_bits & (1 | 2 | 4)) else "keyDown",
+                    "key": base_key,
+                    "windowsVirtualKeyCode": vk,
+                    "modifiers": mod_bits,
+                }
+                if not (mod_bits & (1 | 2 | 4)):
+                    down_params["text"] = base_key
+                    down_params["unmodifiedText"] = base_key
+                yield call("Input.dispatchKeyEvent", down_params, session_id=sid)
+                if dwell > 0:
+                    yield sleep(dwell)
+                yield call(
+                    "Input.dispatchKeyEvent",
+                    {"type": "keyUp", "key": base_key, "windowsVirtualKeyCode": vk, "modifiers": mod_bits},
+                    session_id=sid,
+                )
+        else:
+            raise CDPError("UNSUPPORTED_KEY", f"不支持的按键名称：{key}", 422)
+    finally:
+        # Always release held modifier keys in reverse order.
+        for m_vk, m_key, m_code in reversed(pressed_mods):
+            bit = _MODIFIER_DEFS[m_key.lower()][0]
+            cur_mods &= ~bit
+            yield call(
+                "Input.dispatchKeyEvent",
+                {
+                    "type": "keyUp",
+                    "windowsVirtualKeyCode": m_vk,
+                    "key": m_key,
+                    "code": m_code,
+                    "modifiers": cur_mods,
+                },
+                session_id=sid,
+            )
 
 
 def trusted_clear_focused_op(sid: str, *, humanized: bool = True):
@@ -576,37 +673,55 @@ def drag_op(
         raise CDPError("MISSING_TARGET", "drag 需要提供 target_selector 或 (target_x, target_y)", 422)
 
     spd = max(0.25, min(float(speed or 1.0), 4.0))
+    pdir = yield profile_dir()
+    yield watch_input_dialogs(sid)
     s1 = yield from move_cursor_op(
         sid, target["target_id"], sx, sy, humanized=use_human, speed=spd, viewport_w=vw, viewport_h=vh
     )
     if use_human:
         yield sleep(0.045 / spd)
+    _emit_cursor(pdir, sx, sy, vw, vh, pressed=True)
     yield call(
         "Input.dispatchMouseEvent",
         {"type": "mousePressed", "x": sx, "y": sy, "button": "left", "buttons": 1, "clickCount": 1},
         session_id=sid,
     )
-    if use_human:
-        yield sleep(0.075 / spd)
-    s2 = yield from move_cursor_op(
-        sid,
-        target["target_id"],
-        tx,
-        ty,
-        humanized=use_human,
-        speed=spd * 0.72,
-        viewport_w=vw,
-        viewport_h=vh,
-        buttons=1,
-        button_name="left",
-    )
-    if use_human:
-        yield sleep(0.055 / spd)
-    yield call(
-        "Input.dispatchMouseEvent",
-        {"type": "mouseReleased", "x": tx, "y": ty, "button": "left", "buttons": 0, "clickCount": 1},
-        session_id=sid,
-    )
+    s2 = 0
+    released = False
+    try:
+        if use_human:
+            yield sleep(0.075 / spd)
+        s2 = yield from move_cursor_op(
+            sid,
+            target["target_id"],
+            tx,
+            ty,
+            humanized=use_human,
+            speed=spd * 0.72,
+            viewport_w=vw,
+            viewport_h=vh,
+            buttons=1,
+            button_name="left",
+        )
+        if use_human:
+            yield sleep(0.055 / spd)
+        yield call(
+            "Input.dispatchMouseEvent",
+            {"type": "mouseReleased", "x": tx, "y": ty, "button": "left", "buttons": 0, "clickCount": 1},
+            session_id=sid,
+        )
+        released = True
+    finally:
+        if not released:
+            try:
+                yield call(
+                    "Input.dispatchMouseEvent",
+                    {"type": "mouseReleased", "x": tx, "y": ty, "button": "left", "buttons": 0, "clickCount": 1},
+                    session_id=sid,
+                )
+            except Exception:
+                pass
+        _emit_cursor(pdir, tx, ty, vw, vh, pressed=False)
     return {
         "target_id": target["target_id"],
         "dragged": True,
@@ -674,9 +789,27 @@ def scroll_op(
         humanize.update_cursor(str(pdir), target["target_id"], cx, cy)
         _emit_cursor(pdir, cx, cy, vw, vh, pressed=False)
 
-    before = (
-        yield eval_isolated(sid, "({x: Math.round(window.scrollX), y: Math.round(window.scrollY)})")
-    ) or {"x": 0, "y": 0}
+    if selector:
+        from ..cdp_common import _find_element_iife as _scroll_find_el
+
+        _scroll_find = _scroll_find_el(selector)
+        scroll_read_js = f"""
+        (() => {{
+          const el = {_scroll_find};
+          let sc = el;
+          while (sc && sc !== document.body && sc !== document.documentElement) {{
+            if ((sc.scrollHeight > sc.clientHeight + 1) || (sc.scrollWidth > sc.clientWidth + 1)) {{
+              return {{ x: Math.round(sc.scrollLeft || 0), y: Math.round(sc.scrollTop || 0), container: true }};
+            }}
+            sc = sc.parentElement;
+          }}
+          return {{ x: Math.round(window.scrollX), y: Math.round(window.scrollY), container: false }};
+        }})()
+        """
+    else:
+        scroll_read_js = "({x: Math.round(window.scrollX), y: Math.round(window.scrollY)})"
+
+    before = (yield eval_isolated(sid, scroll_read_js)) or {"x": 0, "y": 0}
 
     if use_human:
         wheel_steps = humanize.generate_wheel_steps(dx, dy, speed=speed)
@@ -702,9 +835,7 @@ def scroll_op(
     poll_step = 0.035 if use_human else 0.015
     while time.monotonic() < deadline:
         yield sleep(poll_step)
-        after = (
-            yield eval_isolated(sid, "({x: Math.round(window.scrollX), y: Math.round(window.scrollY)})")
-        ) or after
+        after = (yield eval_isolated(sid, scroll_read_js)) or after
         if after.get("x") != before.get("x") or after.get("y") != before.get("y"):
             break
     return {
@@ -726,18 +857,75 @@ def require_origin_op(sid: str, expected_origin: str):
         raise CDPError("CREDENTIAL_ORIGIN_CHANGED", "页面已跳转，已停止填入。请检查当前网站。", 409)
 
 
-def press_key_op(key: str, *, target_id: str = "", humanize_input: bool | str | None = True,
-                 speed: float = 1.0, expected_origin: str = ""):
+def press_key_op(
+    key: str,
+    *,
+    target_id: str = "",
+    humanize_input: bool | str | None = True,
+    speed: float = 1.0,
+    expected_origin: str = "",
+    dialog: str | None = None,
+    prompt_text: str = "",
+):
     sid, target = yield attach_page(target_id, activate=True)
     decision = resolve_target_input_mode(target, humanize_input)
     use_human = decision.humanized
-    yield watch_input_dialogs(sid)
+    dialogs = yield watch_input_dialogs(sid, dialog, str(prompt_text or ""))
     yield from require_origin_op(sid, expected_origin)
     yield from dispatch_key_op(sid, key, humanized=use_human, speed=speed)
-    return {
+    out: dict[str, Any] = {
         "target_id": target["target_id"],
         "pressed": key,
         "humanized": use_human,
         "input_mode": decision.mode,
         "input_mode_reason": decision.reason,
     }
+    if dialogs.handled:
+        out["dialogs"] = dialogs.handled
+    return out
+
+
+def type_focused_op(
+    text: str,
+    *,
+    clear: bool = False,
+    submit: bool = False,
+    target_id: str = "",
+    speed: float = 1.15,
+    humanize_input: bool | str | None = True,
+    dialog: str | None = None,
+    prompt_text: str = "",
+):
+    """Type into the currently focused element without clipboard paste events."""
+    sid, target = yield attach_page(target_id, activate=True)
+    decision = resolve_target_input_mode(target, humanize_input)
+    use_human = decision.humanized
+    dialogs = yield watch_input_dialogs(sid, dialog, str(prompt_text or ""))
+    if clear:
+        yield from trusted_clear_focused_op(sid, humanized=use_human)
+    if not use_human:
+        yield call("Input.insertText", {"text": text}, session_id=sid)
+        keystrokes = 1
+    elif len(text) <= 400:
+        keystrokes = yield from dispatch_typing_plan_op(sid, text, speed=speed)
+    else:
+        keystrokes = 0
+        for idx in range(0, len(text), 120):
+            chunk = text[idx : idx + 120]
+            keystrokes += yield from dispatch_typing_plan_op(sid, chunk, speed=max(speed, 1.8))
+    if submit:
+        if use_human:
+            yield sleep(0.05)
+        yield from dispatch_key_op(sid, "Enter", humanized=use_human, speed=speed)
+    out: dict[str, Any] = {
+        "target_id": target["target_id"],
+        "typed": True,
+        "length": len(text),
+        "keystrokes": keystrokes,
+        "humanized": use_human,
+        "input_mode": decision.mode,
+        "input_mode_reason": decision.reason,
+    }
+    if dialogs.handled:
+        out["dialogs"] = dialogs.handled
+    return out

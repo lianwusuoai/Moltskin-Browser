@@ -464,9 +464,37 @@ def generate_typing_plan(
     """Create a realistic typing sequence with digraph flight times and key-hold dwell."""
     r = rng or random
     spd = max(0.25, min(float(speed or 1.0), 4.0))
+    # Normalize CRLF/CR to LF so Windows line endings never produce double newlines.
+    text = str(text).replace("\r\n", "\n").replace("\r", "\n")
     steps: list[KeyStep] = []
     prev_ch = ""
     prev_shift = False
+
+    def _is_cluster_extender(ch: str) -> bool:
+        cp = ord(ch)
+        return (
+            cp == 0x200D  # ZWJ
+            or 0xFE00 <= cp <= 0xFE0F  # variation selectors
+            or 0x1F3FB <= cp <= 0x1F3FF  # emoji skin tone modifiers
+            or 0x0300 <= cp <= 0x036F  # combining diacritics
+            or cp == 0x20E3  # combining enclosing keycap
+        )
+
+    def _next_grapheme_end(s: str, start: int) -> int:
+        end = start + 1
+        slen = len(s)
+        # Regional indicator flag pairs (two consecutive U+1F1E6..U+1F1FF)
+        if 0x1F1E6 <= ord(s[start]) <= 0x1F1FF and end < slen and 0x1F1E6 <= ord(s[end]) <= 0x1F1FF:
+            end += 1
+        while end < slen:
+            ch_next = s[end]
+            if _is_cluster_extender(ch_next):
+                end += 1
+                if ord(ch_next) == 0x200D and end < slen:
+                    end += 1
+                continue
+            break
+        return end
 
     i = 0
     n = len(text)
@@ -512,9 +540,19 @@ def generate_typing_plan(
             prev_shift = shift
             i += 1
         else:
-            # Non-ASCII (e.g. CJK / emoji): group 1-2 characters like Pinyin/IME commit bursts
-            burst_len = 2 if (i + 1 < n and _map_physical_char(text[i + 1]) is None and r.random() < 0.55) else 1
-            chunk = text[i : i + burst_len]
+            # Non-ASCII (e.g. CJK / emoji): preserve full grapheme/ZWJ emoji clusters
+            g1_end = _next_grapheme_end(text, i)
+            end = g1_end
+            if (
+                g1_end < n
+                and g1_end - i == 1
+                and _map_physical_char(text[g1_end]) is None
+                and r.random() < 0.55
+            ):
+                g2_end = _next_grapheme_end(text, g1_end)
+                if g2_end - g1_end == 1:
+                    end = g2_end
+            chunk = text[i:end]
             flight = max(0.045, r.gauss(0.092, 0.024)) / spd
             steps.append(
                 KeyStep(
@@ -526,6 +564,6 @@ def generate_typing_plan(
             )
             prev_ch = chunk[-1]
             prev_shift = False
-            i += burst_len
+            i = end
 
     return steps

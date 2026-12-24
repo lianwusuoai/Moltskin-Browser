@@ -10,13 +10,31 @@ from urllib.parse import urlparse
 from .. import cdp, config, db, launcher
 from ..agent_providers import AgentError, active_provider_base_url
 
+_CARD_CANDIDATE_RE = re.compile(r"(?<!\d)(?:\d(?:[ -]?\d){12,18})(?!\d)")
+
 _PII_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\b(?:sk|msk|ghp|gho|xoxb|xoxp|AKIA)[-_A-Za-z0-9]{12,}\b"), "[REDACTED_SECRET]"),
     (re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{16,}\b", re.I), "Bearer [REDACTED_SECRET]"),
     (re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "[REDACTED_EMAIL]"),
-    (re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)"), "[REDACTED_CARD]"),
-    (re.compile(r"(?<!\d)(?:\+\d{1,3}[\s.-]?)?(?:\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}|1[3-9]\d{9})(?!\d)"), "[REDACTED_PHONE]"),
+    (re.compile(r"(?<!\d)(?:\+\d{1,3}[\s.-]?(?:\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4})|\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}|(?<![A-Za-z0-9_/-])1[3-9]\d{9})(?!\d)"), "[REDACTED_PHONE]"),
 )
+
+
+def _luhn_valid_card(raw: str) -> bool:
+    digits = [int(ch) for ch in raw if ch.isdigit()]
+    if not (13 <= len(digits) <= 19):
+        return False
+    # Payment networks (Amex 3, Visa 4, Mastercard 5/2, Discover/UnionPay 6) — avoids redacting Unix ms timestamps & tweet IDs (1...)
+    if digits[0] not in (3, 4, 5, 6):
+        return False
+    total = 0
+    for idx, d in enumerate(reversed(digits)):
+        if idx % 2 == 1:
+            d *= 2
+            if d > 9:
+                d -= 9
+        total += d
+    return (total % 10) == 0
 
 
 def is_local_llm_url(base_url: str) -> bool:
@@ -28,6 +46,10 @@ def redact_pii_text(text: str) -> str:
     out = text
     for pat, repl in _PII_PATTERNS:
         out = pat.sub(repl, out)
+    out = _CARD_CANDIDATE_RE.sub(
+        lambda m: "[REDACTED_CARD]" if _luhn_valid_card(m.group(0)) else m.group(0),
+        out,
+    )
     return out
 
 
@@ -38,7 +60,7 @@ def redact_pii_for_cloud_llm(obj: Any) -> Any:
     if isinstance(obj, list):
         return [redact_pii_for_cloud_llm(item) for item in obj]
     if isinstance(obj, dict):
-        skip_keys = {"url", "target_id", "ref", "selector", "tag", "role"}
+        skip_keys = {"url", "href", "target_id", "ref", "selector", "tag", "role"}
         return {
             k: (v if k in skip_keys else redact_pii_for_cloud_llm(v))
             for k, v in obj.items()

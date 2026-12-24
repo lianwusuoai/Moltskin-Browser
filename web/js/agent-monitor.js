@@ -3,7 +3,8 @@
 const _AI_BROWSER_TOOLS = new Set([
   "launch_profile", "batch_launch_profiles", "batch_dispatch_windows", "compare_windows_snapshots",
   "navigate_page", "snapshot_page", "screenshot_page", "wait_for_page", "autofill_login",
-  "type_text_human", "click_element", "scroll_page", "press_key", "warmup_profile",
+  "type_text_human", "click_element", "scroll_page", "press_key", "handle_dialog",
+  "upload_file", "manage_tab", "warmup_profile",
   "run_browser_steps", "run_scrape", "read_verification_code",
 ]);
 
@@ -373,6 +374,7 @@ function _applyAiCursorToLayer(layerEl, stageEl, msg, mode = "cover", pid = "") 
   clearTimeout(cur._fadeTimer);
   const armFade = () => {
     cur._fadeTimer = setTimeout(() => {
+      if (!cur.isConnected) return;
       if (pid && isProfileAiActing(pid)) {
         armFade();
         return;
@@ -468,7 +470,15 @@ function teardownMonitorStream(pid) {
     w.onopen = w.onmessage = w.onerror = w.onclose = null;
     try { w.close(); } catch (_) {}
   }
-  // Keep latest preview_image valid if it's pointing to st.objUrl until replaced
+  if (st.prevObjUrl && st.prevObjUrl.startsWith("blob:")) {
+    try { URL.revokeObjectURL(st.prevObjUrl); } catch (_) {}
+    st.prevObjUrl = "";
+  }
+  const activeFrame = agentState.windowFrames.get(pid)?.preview_image;
+  if (st.objUrl && st.objUrl.startsWith("blob:") && activeFrame !== st.objUrl) {
+    try { URL.revokeObjectURL(st.objUrl); } catch (_) {}
+    st.objUrl = "";
+  }
   agentMonitorStreams.delete(pid);
 }
 

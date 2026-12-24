@@ -212,7 +212,7 @@ def test_bitbrowser_compat_scopes_and_opt_in_loopback_bridge(api):
     # Seed a profile and hit the legacy BitBrowser endpoint directly without Bearer token
     api.post("/api/v1/profiles", json={"name": "Bridge-Visible-Win"}).raise_for_status()
     base = f"http://127.0.0.1:{port}"
-    with httpx.Client(timeout=5.0) as client:
+    with httpx.Client(timeout=5.0, trust_env=False) as client:
         r_health = client.get(f"{base}/health")
         assert r_health.status_code == 200
         assert r_health.json()["success"] is True

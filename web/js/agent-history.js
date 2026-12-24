@@ -221,7 +221,7 @@ if (historyNewBtn) {
     if (agentState.streaming) return toast("请先停止当前回复，再新建对话。", true);
     threadHistory.hidePopover();
     await $("agentResetBtn").onclick();
-    $("agentPromptInput")?.focus();
+    $("agentInput")?.focus();
   });
 }
 
@@ -835,6 +835,10 @@ $("agentResetBtn").onclick = async () => {
     agentState.sessionId = "";
   }
   agentState.title = "新对话";
+  agentState.pinnedIds = [];
+  agentState.attachedEndpoints = [];
+  agentState.attachedMedia = [];
+  if (typeof renderPinnedWindowChips === "function") renderPinnedWindowChips();
   agentState.awaitingConfirmPids.clear();
   agentState.windowFrames.clear();
   agentState.activeMonitorPid = "";

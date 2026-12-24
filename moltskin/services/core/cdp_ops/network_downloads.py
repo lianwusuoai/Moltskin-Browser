@@ -103,9 +103,11 @@ def download_click_op(
         ]
         in_prog = any(f.name.endswith((".crdownload", ".part")) for f in dl_dir.iterdir() if f.is_file())
         if candidates and (completed or not in_prog):
+            safe_suggested = Path(suggested).name if suggested else ""
+            suggested_path = (dl_dir / safe_suggested) if safe_suggested else None
             chosen = (
-                (dl_dir / suggested)
-                if (suggested and (dl_dir / suggested).is_file())
+                suggested_path
+                if (suggested_path is not None and suggested_path in candidates)
                 else max(candidates, key=lambda f: f.stat().st_mtime_ns)
             )
             return {

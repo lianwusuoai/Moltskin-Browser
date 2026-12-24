@@ -1,6 +1,6 @@
 ---
 name: moltskin-browser
-description: Drive Moltskin Chromium browsers from Claude Code, Codex, Antigravity, or Cursor using token-efficient heredoc batch scripts and @N snapshot refs. Omit --profile to operate the user's personal Default Main Browser (logged-in sites & personal context, drop-in replacement for ego-lite); pass --profile to switch to isolated multi-account / per-profile proxy / Chromium 159-158-156 environments.
+description: Drive Moltskin Chromium browsers from Claude Code, Codex, Antigravity, Cursor, Windsurf, or OpenClaw using token-efficient heredoc batch scripts and @N snapshot refs. Omit --profile to operate the user's personal Default Main Browser (logged-in sites & personal context, drop-in replacement for ego-lite); pass --profile to switch to isolated multi-account / per-profile proxy / Chromium 159-158-156 environments.
 ---
 
 # Moltskin Browser (`moltskin-browser`)
@@ -15,12 +15,12 @@ moltskin-browser status                     # Check daemon, Default Main Browser
 moltskin-browser profiles                   # List profiles (Default Main Browser marked is_default_browser=true)
 ```
 
-## Quick Check & Built-In 14-Platform CLI (`site`)
+## Quick Check & Built-In 12-Platform CLI (`site`)
 
-For 14 platforms (**YouTube, X, TikTok, Instagram, LinkedIn, Bilibili, Douyin, Xiaohongshu, Amazon, Reddit, GitHub, Hacker News, Threads, Facebook** — 211 vertical creator/content/search commands; run `site list` to browse them all), prefer `moltskin-browser site` first — it uses sub-second direct APIs where available or fast isolated-world extraction on Moltskin profiles, saving ~90% tokens compared to multi-turn raw DOM snapshots. Add `--format table` or `--format md` for human-readable output:
+For 12 platforms (**YouTube, X, TikTok, Instagram, LinkedIn, Douyin, Amazon, Reddit, GitHub, Hacker News, Threads, Facebook** — 193 vertical creator/content/search commands; run `site list` to browse them all), prefer `moltskin-browser site` first — it uses sub-second direct APIs where available or fast isolated-world extraction on Moltskin profiles, saving ~90% tokens compared to multi-turn raw DOM snapshots. Add `--format table` or `--format md` for human-readable output (for other platforms such as Bilibili or Xiaohongshu, use `moltskin-browser run` heredoc scripts):
 
 ```bash
-# List all 14 built-in platform CLIs (211 actions) + detected host official CLIs (e.g. douyin-open-cli, gh)
+# List all 12 built-in platform CLIs (193 actions) + detected host official CLIs (e.g. douyin-open-cli, gh)
 moltskin-browser site list --format md
 
 # Creator profile (followers + recent works) & content intelligence
@@ -28,9 +28,6 @@ moltskin-browser site youtube channel "@JeffSu" --limit 5 --format table
 moltskin-browser site youtube search "AI agent" --limit 5
 moltskin-browser site youtube transcript "https://www.youtube.com/watch?v=FwOTs4UxQS4"
 moltskin-browser site youtube comments "https://www.youtube.com/watch?v=FwOTs4UxQS4" --limit 8
-moltskin-browser site bilibili hot --limit 8 --format table
-moltskin-browser site bilibili user 946974 --format table
-moltskin-browser site bilibili video BV1xx411c7mD
 moltskin-browser site douyin hot --limit 8
 moltskin-browser site douyin profile "https://www.douyin.com/user/..."
 moltskin-browser site ig profile "@instagram" --limit 6
@@ -42,21 +39,14 @@ moltskin-browser site x profile "@elonmusk" --limit 5
 moltskin-browser site x thread "https://x.com/user/status/123456"
 moltskin-browser site tiktok profile "@tiktok" --limit 6 --format table
 moltskin-browser site tiktok video "https://www.tiktok.com/@tiktok/video/..."
-moltskin-browser site xhs user "https://www.xiaohongshu.com/user/profile/..."
-moltskin-browser site xhs search "效率工具" --limit 8
-moltskin-browser site xhs note "https://www.xiaohongshu.com/explore/..."
+moltskin-browser site reddit search "browser automation" --limit 8
 moltskin-browser site github repo yushui2022/Moltskin-Browser
 moltskin-browser site hn top --limit 10 --format table
 ```
 
-```bash
-moltskin-browser status
-moltskin-browser profiles          # List existing fingerprint profiles in the control panel
-```
-
 ## Recommended Batch Workflow (1 Heredoc = Multiple Steps)
 
-Batch navigation, inspection, and interactions into a single `moltskin-browser run` heredoc instead of one shell call per click. **Omit `--profile` to use your Default Main Browser**, or pass `--profile "research-us"` for an isolated environment:
+Batch navigation, inspection, and interactions into a single `moltskin-browser run` heredoc instead of one shell call per click. **Omit `--profile` to use your Default Main Browser**, or pass `--profile "research-us"` for an isolated environment. When running multiple concurrent agents on the same profile, pass `--session <id>` (or set `MOLTSKIN_SESSION_ID`) so each agent tracks its own active tab cleanly:
 
 ```bash
 # Everyday personal browsing / QA (zero-flag -> Default Main Browser)
@@ -102,7 +92,7 @@ everywhere, or call `set_input_mode("auto" | "fast" | "human")` / per-call `huma
 - **Blocking Dialogs (`alert`/`confirm`/`prompt`)**: `click("@6", dialog="accept", prompt_text="ok")` handles dialogs atomically without hanging (returns `dialogs` info); or `handle_dialog(accept=True)` for an already-open dialog. During click, fill, or key input an unexpected dialog is dismissed and reported as `UNEXPECTED_DIALOG`. Read the page before repeating any input.
 - **Popup Tracking (`target="_blank"`)**: `res = click("@7")` returns `res["popups"]` if clicking opened a new tab, so you can immediately `use_tab(res["popups"][0]["target_id"])`.
 - **Downloads**: `dl = wait_for_download("@8", timeout=30)` (or pass a lambda) returns `{"path", "name", "size"}`.
-- **Coordinates, Drag, History, Network, Safe CDP**: `click(x=400, y=300)`, `move_mouse(x, y)`, `drag("@1", "@2")`, `go_back()`, `go_forward()`, `reload()`, `capture_network_json(url, ["api/feed"])`, `cdp("Page.printToPDF", {...})`.
+- **Coordinates, Drag, Chords, History, Network, Safe CDP**: `click(x=400, y=300)`, `move_mouse(x, y)`, `drag("@1", "@2")`, `press("Control+a")`, `go_back()`, `go_forward()`, `reload()`, `capture_network_json(url, ["api/feed"])`, `cdp("Page.printToPDF", {...})`.
 
 ## Multi-Profile, Proxy & Kernel Options
 
@@ -119,10 +109,19 @@ Or switch between multiple isolated profiles inside one script:
 ```bash
 moltskin-browser run <<'EOF'
 log(list_profiles())
-use_profile("account-a", kernel="159.0.8154.59")
+use_profile("account-a", kernel="159.0.8154.113")
 open_or_reuse_tab("https://example.com")
 log(snapshot_text(include_text=False))
 EOF
+```
+
+## MCP Integration (One-Click for Antigravity, Codex, Claude Code, Cursor & Windsurf)
+
+```bash
+# Install Skills + lean MCP server config (`--toolset core --auto-start`) for your coding agents
+moltskin-browser install-skills --with-mcp
+# Or run MCP server directly (stdio / streamable-http / sse)
+moltskin mcp --toolset core --auto-start
 ```
 
 ## Social Ops, Autofill/2FA, Warm-up & Multi-Window Sync
@@ -161,8 +160,8 @@ moltskin-browser social pause && moltskin-browser social resume
 1. **Batch steps in one heredoc** — combine `open_or_reuse_tab`, `snapshot_text`, `click`, `fill`, `wait_for`, and `js` in one invocation to save tokens and round-trips.
 2. **Use `open_or_reuse_tab(url)`** — idempotently reuses an existing tab for that URL/origin instead of opening duplicate tabs on retries.
 3. **Prefer `@N` or `loc=` locators** — `@1` (from latest `snapshot_text()`), `loc=text:Sign in`, `loc=role:button:Submit`, `loc=href:/pricing`, `loc=css:...`, or raw CSS. Transient DOM errors auto-retry; permanent errors fail fast.
-4. **Stealth-first defaults** — `snapshot_text()` and `js()` run in an **isolated world** (`isolated=True`) by default, and sequential interactions (`click`/`fill`/`press`/`scroll`) automatically include humanized motion + randomized inter-action pacing (`0.25–0.72s`) so batching saves LLM tokens without producing robotic 0ms bursts. Only pass `--fast` for local dev/QA.
-5. **Human handoff for 2FA / login / CAPTCHA** — call `wait_for_human("请完成 2FA 验证", url_contains="/dashboard", timeout=180)` to send a desktop notification and auto-resume as soon as the user finishes in the visible Moltskin window.
-6. **Zero conflict with built-in Moltskin Agent** — `moltskin-browser` only talks to profile/page endpoints (`/api/v1/profiles/...`) on the profile you specify. Never stop or modify profiles you did not select unless the user asks.
-7. **Visual inspection** — call `screenshot("/tmp/page.png")` when layout/visual state matters (returns a saved PNG path instead of dumping base64 into context). Use `full_page=True` to capture the full document. Oversized images return `SCREENSHOT_TOO_LARGE`.
+4. **Stealth-first defaults** — `snapshot_text()` and `js()` run in an **isolated world** (`isolated=True`) by default, and sequential interactions (`click`/`fill`/`press`/`scroll`) automatically use `--mode auto` (biometric cadence on social/commerce/auth pages; fast on normal docs/QA).
+5. **Human handoff for 2FA / login / CAPTCHA** — call `wait_for_human("请完成 2FA 验证", url_contains="/dashboard", timeout=180)` to focus the window, send a desktop notification, and auto-resume as soon as the user finishes in the visible Moltskin window.
+6. **Zero conflict with built-in Moltskin Agent** — `moltskin-browser` only talks to profile/page endpoints (`/api/v1/profiles/...`) on the profile you specify. Pass `--session <id>` when multiple coding agents share a profile.
+7. **Visual inspection** — call `screenshot("/tmp/page.png", format="jpeg")` when layout/visual state matters (returns a saved image path instead of dumping base64 into context). Use `full_page=True` to capture the full document. Oversized images return `SCREENSHOT_TOO_LARGE`.
 8. **Full API on demand** — run `moltskin-browser help` (or call `help()` inside a script) for all helper signatures.

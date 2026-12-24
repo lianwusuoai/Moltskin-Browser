@@ -13,6 +13,9 @@ import {
   VERSION,
 } from "../src/index.mjs";
 
+const BOOLEAN_FLAGS = new Set(["json", "headless", "force", "no-install", "help", "quiet"]);
+const ARRAY_FLAGS = new Set(["url"]);
+
 function parseArgs(argv) {
   const flags = {};
   const positionals = [];
@@ -21,12 +24,24 @@ function parseArgs(argv) {
     if (cur.startsWith("--")) {
       const eq = cur.indexOf("=");
       if (eq !== -1) {
-        flags[cur.slice(2, eq)] = cur.slice(eq + 1);
+        const key = cur.slice(2, eq);
+        const val = cur.slice(eq + 1);
+        if (ARRAY_FLAGS.has(key)) {
+          flags[key] = [...(flags[key] || []), val];
+        } else {
+          flags[key] = val;
+        }
       } else {
         const key = cur.slice(2);
         const next = argv[i + 1];
-        if (next !== undefined && !next.startsWith("-")) {
-          flags[key] = next;
+        if (BOOLEAN_FLAGS.has(key)) {
+          flags[key] = true;
+        } else if (next !== undefined && !next.startsWith("-")) {
+          if (ARRAY_FLAGS.has(key)) {
+            flags[key] = [...(flags[key] || []), next];
+          } else {
+            flags[key] = next;
+          }
           i++;
         } else {
           flags[key] = true;
@@ -49,9 +64,9 @@ function printHelp() {
   console.log(`Moltskin ${VERSION} — Open-source anti-detect Chromium (10 C++ patches)
 
 Usage:
-  moltskin install [--version 159.0.8154.59] [--force]
+  moltskin install [--version 159.0.8154.113] [--force]
   moltskin kernels [--json]
-  moltskin launch [--profile NAME] [--proxy URL] [--os auto|windows|macos|linux] [--headless] [--url URL]
+  moltskin launch [--profile NAME] [--proxy URL] [--os auto|windows|macos|linux|android|ios] [--headless] [--url URL]
   moltskin version [--json]
 `);
 }
@@ -151,7 +166,11 @@ async function main() {
       language: typeof flags.language === "string" ? flags.language : "",
       timezone: typeof flags.timezone === "string" ? flags.timezone : "",
       windowSize: typeof flags["window-size"] === "string" ? flags["window-size"] : "",
-      startupUrls: typeof flags.url === "string" ? [flags.url] : [],
+      startupUrls: Array.isArray(flags.url)
+        ? flags.url
+        : typeof flags.url === "string"
+          ? [flags.url]
+          : [],
       badgeText: typeof flags.badge === "string" ? flags.badge : "",
       badgeColor: typeof flags["badge-color"] === "string" ? flags["badge-color"] : "",
       autoInstall: !flags["no-install"],

@@ -229,6 +229,8 @@ clang -O2 -fobjc-arc -mmacosx-version-min=14.0 -dynamiclib -framework Cocoa \
   "$ROOT/chromium/panel_dock_shim.m" \
   -o "$APP_CODE_DIR/chromium/libmoltskin_panel_dock.dylib"
 rsync -a --exclude '__pycache__' --exclude '*.pyc' "$ROOT/platforms" "$APP_CODE_DIR/"
+rsync -a --exclude '__pycache__' --exclude '*.pyc' "$ROOT/skills" "$APP_CODE_DIR/"
+[[ -f "$APP_CODE_DIR/skills/moltskin-browser/SKILL.md" ]] || { echo "ERROR: Missing skills/moltskin-browser/SKILL.md in DMG staging" >&2; exit 1; }
 rsync -a --exclude '__pycache__' --exclude '*.pyc' "$ROOT/web" "$APP_CODE_DIR/"
 python3 "$ROOT/scripts/verify_panel_assets.py" "$APP_CODE_DIR/web"
 if [[ -n "${MOLTSKIN_EXTENSION_BUNDLE_DIR:-}" && -d "$MOLTSKIN_EXTENSION_BUNDLE_DIR" ]]; then

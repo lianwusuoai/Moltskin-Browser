@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 import json
 import os
+from pathlib import Path
 import sys
 from threading import Event, Thread
 
@@ -172,7 +173,17 @@ async def lifespan(app: FastAPI):
         Thread(target=macos_window_close_loop, args=(stop_event,), daemon=True).start()
     scheduler.start(stop_event)
     memory_governor.start()
+    port_file_written: Path | None = None
+    port_file_value = ""
     if not os.environ.get("PYTEST_CURRENT_TEST"):
+        try:
+            config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+            pf = config.DATA_DIR / "manager-port"
+            port_file_value = str(int(config.PORT))
+            pf.write_text(port_file_value + "\n", encoding="utf-8")
+            port_file_written = pf
+        except OSError:
+            port_file_written = None
         from . import default_browser
 
         default_browser.seed_default_browser_on_startup()
@@ -194,6 +205,12 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         stop_event.set()
+        if port_file_written is not None:
+            try:
+                if port_file_written.is_file() and port_file_written.read_text(encoding="utf-8").strip() == port_file_value:
+                    port_file_written.unlink(missing_ok=True)
+            except OSError:
+                pass
         extensions_loader.run_shutdown_hooks(app)
         bitbrowser_compat.bridge.stop()
         memory_governor.stop()

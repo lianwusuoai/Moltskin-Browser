@@ -5548,7 +5548,9 @@
     "，可核对请求头和网页读到的 UA。": ", um Request-Header und den von der Seite gelesenen UA zu prüfen.",
     "，多账号高频并发易关联风控": ", häufige gleichzeitige Multi-Account-Nutzung erhöht das Verknüpfungsrisiko",
     "，当前支持 1 至": ", aktuell unterstützt: 1 bis",
-    "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", bitte dieselbe oder eine neuere Hauptversion wählen. Für ältere Kernel ein neues Profil erstellen."
+    "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", bitte dieselbe oder eine neuere Hauptversion wählen. Für ältere Kernel ein neues Profil erstellen.",
+    "指纹实测与 Antigravity / Codex / Claude MCP": "Fingerabdruck-Test & Antigravity / Codex / Claude MCP",
+    "可核对请求头与硬件读数。外部编程智能体（Antigravity、Codex、Claude Code、Cursor、Windsurf）可通过内置 MCP Server 调用全部 71 个无痕操控工具：": "Request-Header und Hardwarewerte prüfen. Externe Coding-Agents (Antigravity, Codex, Claude Code, Cursor, Windsurf) können alle 71 Tarn-Automatisierungstools über den integrierten MCP-Server aufrufen:"
   },
   "tpl": [
     [

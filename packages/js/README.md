@@ -1,9 +1,9 @@
 # moltskin
 
-Open-source **anti-detect Chromium browser** (`159.0.8154.59`, 10 orthogonal C++ patches) with per-profile isolation, loopback proxy authentication bridge, and zero-dependency Node.js / TypeScript CDP integration for **Playwright**, **Puppeteer**, **Stagehand**, and AI Agents.
+Open-source **anti-detect Chromium browser** (`159.0.8154.113`, 10 orthogonal C++ patches) with per-profile isolation, loopback proxy authentication bridge, and zero-dependency Node.js / TypeScript CDP integration for **Playwright**, **Puppeteer**, **Stagehand**, and AI Agents.
 
 - **Zero runtime dependencies** — pure Node.js 18+ ESM & CommonJS + TypeScript types
-- **Real C++ Chromium patches** — WebGL, WebGPU, Canvas/ClientRects/Audio noise, hardware anti-correlation, WebRTC relay, port-scan protection, native zero-DOM toolbar & Dock/Taskbar profile badges (`32` native capabilities)
+- **Real C++ Chromium patches** — WebGL, WebGPU, Canvas/ClientRects/Audio noise, hardware anti-correlation, WebRTC relay, port-scan protection, compliant external Widevine CDM, native zero-DOM toolbar & Dock/Taskbar profile badges (`39` native capabilities)
 - **Automatic SHA-256 verified kernel downloads** — shares the exact same local kernel cache with `pip install moltskin` and Moltskin Desktop
 
 ## Quick Start

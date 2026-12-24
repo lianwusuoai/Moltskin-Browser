@@ -122,10 +122,22 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_mcp(_args: argparse.Namespace) -> int:
+def _cmd_mcp(args: argparse.Namespace) -> int:
     from .services.core.mcp_server import main as mcp_main
 
-    mcp_main()
+    mcp_argv: list[str] = [
+        "--transport",
+        str(args.transport),
+        "--toolset",
+        str(args.toolset),
+        "--host",
+        str(args.host),
+        "--port",
+        str(args.port),
+    ]
+    if args.auto_start:
+        mcp_argv.append("--auto-start")
+    mcp_main(mcp_argv)
     return 0
 
 
@@ -203,7 +215,12 @@ def main(argv: list[str] | None = None) -> int:
     p_serve.add_argument("-q", "--quiet", action="store_true", help="Reduce HTTP log verbosity")
     p_serve.set_defaults(func=_cmd_serve)
 
-    p_mcp = sub.add_parser("mcp", help="Run the Moltskin stdio MCP server for Claude Code / Codex / Cursor")
+    p_mcp = sub.add_parser("mcp", help="Run the Moltskin MCP server for Antigravity / Codex / Claude Code / Cursor")
+    p_mcp.add_argument("--transport", default="stdio", choices=("stdio", "streamable-http", "sse"), help="MCP transport")
+    p_mcp.add_argument("--toolset", default="full", choices=("full", "core"), help="Expose 'core' (~32 tools) or 'full'")
+    p_mcp.add_argument("--host", default="127.0.0.1", help="Host for streamable-http/sse transport")
+    p_mcp.add_argument("--port", type=int, default=8766, help="Port for streamable-http/sse transport")
+    p_mcp.add_argument("--auto-start", action="store_true", help="Auto-start local Moltskin daemon if stopped")
     p_mcp.set_defaults(func=_cmd_mcp)
 
     p_ver = sub.add_parser("version", help="Print Moltskin and Chromium kernel version")

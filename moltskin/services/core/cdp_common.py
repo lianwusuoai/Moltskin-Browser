@@ -43,13 +43,14 @@ _navigation_lock = Lock()
 _active_navigations: dict[tuple[Path, str], object] = {}
 
 SNAP_REF_PREFIX = "snap-ref:"
+FRAME_REF_PREFIX = "frame-ref:"
 _snap_ref_hint_lock = Lock()
 _snap_ref_hints: dict[str, str] = {}
 _SNAP_REF_HINT_MAX = 512
 
 
 def remember_snapshot_refs(elements: list[dict[str, Any]]) -> None:
-    """Keep a tiny bounded hint map (ref -> selector/label) so high-impact publish gates keep working with snap-ref."""
+    """Keep a tiny bounded hint map (ref/frame-ref -> selector/label) so high-impact publish gates keep working."""
     if not elements:
         return
     with _snap_ref_hint_lock:
@@ -57,18 +58,20 @@ def remember_snapshot_refs(elements: list[dict[str, Any]]) -> None:
             if not isinstance(el, dict):
                 continue
             ref = str(el.get("ref") or "")
-            if not ref.startswith(SNAP_REF_PREFIX):
+            sel = str(el.get("selector") or "")
+            key = ref if ref.startswith(SNAP_REF_PREFIX) else (sel if sel.startswith(FRAME_REF_PREFIX) else "")
+            if not key:
                 continue
-            hint = f"{el.get('selector') or ''} {el.get('label') or ''}".strip()[:200]
-            if ref in _snap_ref_hints:
-                del _snap_ref_hints[ref]
-            _snap_ref_hints[ref] = hint
+            hint = f"{sel} {el.get('label') or ''}".strip()[:200]
+            if key in _snap_ref_hints:
+                del _snap_ref_hints[key]
+            _snap_ref_hints[key] = hint
         while len(_snap_ref_hints) > _SNAP_REF_HINT_MAX:
             _snap_ref_hints.pop(next(iter(_snap_ref_hints)))
 
 
 def lookup_snapshot_ref_hint(ref: str) -> str:
-    if not ref or not ref.startswith(SNAP_REF_PREFIX):
+    if not ref or not (ref.startswith(SNAP_REF_PREFIX) or ref.startswith(FRAME_REF_PREFIX)):
         return ""
     with _snap_ref_hint_lock:
         return _snap_ref_hints.get(ref, "")
@@ -240,6 +243,9 @@ _SNAPSHOT_JS = """
     if (!style || style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
       return null;
     }
+    if (typeof el.checkVisibility === 'function' && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) {
+      return null;
+    }
     return r;
   };
   // An entire table can share one sibling list across hundreds of selector paths.
@@ -335,6 +341,13 @@ _SNAPSHOT_JS = """
       if (parts.length) return parts.join(' ');
     }
     const tag = el.tagName.toLowerCase();
+    const inputType = tag === 'input' ? (el.getAttribute('type') || '').toLowerCase() : '';
+    if (tag === 'input' && (inputType === 'submit' || inputType === 'button' || inputType === 'reset')) {
+      const btnVal = (el.value || '').trim();
+      if (btnVal) return btnVal;
+      const ttl = (el.getAttribute('title') || '').trim();
+      if (ttl) return ttl;
+    }
     const isFormCtrl = tag === 'input' || tag === 'textarea' || tag === 'select';
     if (isFormCtrl) {
       if (el.id && rootNode && rootNode.querySelector) {
@@ -366,9 +379,12 @@ _SNAPSHOT_JS = """
     return '';
   };
   const interactiveSelector = [
-    'a[href]', 'button', 'input:not([type="hidden"])', 'textarea', 'select',
-    '[role="button"]', '[role="link"]', '[role="textbox"]', '[role="checkbox"]',
-    '[role="radio"]', '[role="combobox"]', '[role="tab"]', '[contenteditable="true"]'
+    'a[href]', 'button', 'input:not([type="hidden"])', 'textarea', 'select', 'summary',
+    '[role="button"]', '[role="link"]', '[role="textbox"]', '[role="searchbox"]',
+    '[role="checkbox"]', '[role="radio"]', '[role="switch"]', '[role="combobox"]',
+    '[role="listbox"]', '[role="option"]', '[role="menuitem"]', '[role="menuitemcheckbox"]',
+    '[role="menuitemradio"]', '[role="tab"]', '[role="slider"]', '[role="spinbutton"]',
+    '[contenteditable]:not([contenteditable="false"])'
   ].join(',');
   const elements = [];
   const extraTexts = [];
@@ -421,7 +437,24 @@ _SNAPSHOT_JS = """
   const snapGen = ((prevSnap && Number(prevSnap.gen)) || 0) + 1;
   const pageKey = currentPageKey();
   const snapNodes = new Map();
-  globalThis.__moltskinSnap = { gen: snapGen, pageKey, currentPageKey, nodes: snapNodes, guard: nodeGuard, resolveOffsets };
+  const prevHistory = (prevSnap && prevSnap.pageKey === pageKey && prevSnap.history instanceof Map)
+    ? prevSnap.history
+    : new Map();
+  prevHistory.set(String(snapGen), snapNodes);
+  while (prevHistory.size > 4) {
+    const oldestKey = prevHistory.keys().next().value;
+    if (oldestKey === undefined) break;
+    prevHistory.delete(oldestKey);
+  }
+  globalThis.__moltskinSnap = {
+    gen: snapGen,
+    pageKey,
+    currentPageKey,
+    nodes: snapNodes,
+    history: prevHistory,
+    guard: nodeGuard,
+    resolveOffsets,
+  };
   const collectRoot = (rootNode, win, prefix, offsetX, offsetY, depth, inShadow, inIframe, clip) => {
     if (!rootNode || depth > 4 || elements.length >= __MAX_ELEMENTS__ || seenRoots.has(rootNode)) return;
     seenRoots.add(rootNode);
@@ -478,18 +511,34 @@ _SNAPSHOT_JS = """
         },
       };
       if (type) item.type = type;
-      if ('disabled' in el && el.disabled) item.disabled = true;
+      const ariaDisabled = ((el.getAttribute && el.getAttribute('aria-disabled')) || '').toLowerCase() === 'true';
+      if (('disabled' in el && el.disabled) || ariaDisabled) item.disabled = true;
+      const ariaExpanded = el.getAttribute && el.getAttribute('aria-expanded');
+      if (ariaExpanded === 'true' || ariaExpanded === 'false') item.expanded = ariaExpanded === 'true';
+      const ariaChecked = el.getAttribute && el.getAttribute('aria-checked');
+      if (ariaChecked === 'true' || ariaChecked === 'false') item.checked = ariaChecked === 'true';
+      const ariaSelected = el.getAttribute && el.getAttribute('aria-selected');
+      if (ariaSelected === 'true') item.selected = true;
+      const ariaPressed = el.getAttribute && el.getAttribute('aria-pressed');
+      if (ariaPressed === 'true') item.pressed = true;
+      if (el.readOnly || ((el.getAttribute && el.getAttribute('aria-readonly')) || '').toLowerCase() === 'true') {
+        item.readonly = true;
+      }
       if (inShadow) item.in_shadow = true;
       if (inIframe) item.in_iframe = true;
       if (tag === 'a') item.href = cleanText(el.getAttribute('href') || '');
       if (tag === 'select') {
         const rawValue = String(el.value || '');
-        item.value = clipText(rawValue, 120);
-        const opts = Array.from(el.options || []).slice(0, 8).map((o) => {
+        const selOpt = el.selectedOptions && el.selectedOptions[0];
+        const selText = selOpt ? (selOpt.textContent || '').replace(/\\s+/g, ' ').trim() : '';
+        item.value = clipText(selText && rawValue && selText !== rawValue ? `${rawValue}:${selText}` : (rawValue || selText), 120);
+        const allOpts = Array.from(el.options || []);
+        const opts = allOpts.slice(0, 8).map((o) => {
           const ot = (o.textContent || '').replace(/\\s+/g, ' ').trim();
           return o.value && ot && o.value !== ot ? `${o.value}:${ot}` : (o.value || ot);
         });
         if (opts.length) item.options = opts.map(cleanText);
+        if (allOpts.length > 8) item.options_count = allOpts.length;
       } else if (tag === 'input' || tag === 'textarea') {
         const rawValue = String(el.value || '');
         const valueCap = tag === 'textarea' ? 1200 : 240;
@@ -514,6 +563,10 @@ _SNAPSHOT_JS = """
     for (const host of allEls) {
       if (elements.length >= __MAX_ELEMENTS__) break;
       if (host.shadowRoot) {
+        if (__INCLUDE_TEXT__ && extraTexts.length < 6) {
+          const stxt = (host.shadowRoot.textContent || '').replace(/\\s+/g, ' ').trim();
+          if (stxt && stxt.length >= 12) extraTexts.push(clipText(stxt, 400));
+        }
         const hostSel = cssPathInRoot(host, rootNode);
         const nextPrefix = prefix ? `${prefix} >>> ${hostSel}` : hostSel;
         collectRoot(host.shadowRoot, win, nextPrefix, offsetX, offsetY, depth + 1, true, inIframe, clip);
@@ -553,6 +606,7 @@ _SNAPSHOT_JS = """
   let bodyText = __INCLUDE_TEXT__
     ? ((document.body && document.body.innerText) || '').replace(/\\n{3,}/g, '\\n\\n').trim()
     : '';
+  let activeModal = '';
   if (__INCLUDE_TEXT__ && __TEXT_OFFSET__ === 0) {
     try {
       const topDlg = Array.from(document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"]'))
@@ -563,9 +617,30 @@ _SNAPSHOT_JS = """
         .pop();
       if (topDlg) {
         const dt = (topDlg.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim();
+        const heading = topDlg.querySelector && topDlg.querySelector('h1,h2,h3,[role="heading"]');
+        activeModal = clipText(
+          (topDlg.getAttribute('aria-label') || (heading && (heading.innerText || heading.textContent)) || dt.split('\\n')[0] || 'dialog').replace(/\\s+/g, ' ').trim(),
+          80
+        );
         if (dt && !bodyText.startsWith(dt.slice(0, 80))) {
           bodyText = `${dt}\\n\\n${bodyText}`;
         }
+      }
+    } catch (_) {}
+  } else {
+    try {
+      const topDlg = Array.from(document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"]'))
+        .filter((d) => {
+          const dr = visibleRect(d, window, viewport, 0, 0);
+          return Boolean(dr && dr.width >= 40 && dr.height >= 40);
+        })
+        .pop();
+      if (topDlg) {
+        const heading = topDlg.querySelector && topDlg.querySelector('h1,h2,h3,[role="heading"]');
+        activeModal = clipText(
+          (topDlg.getAttribute('aria-label') || (heading && (heading.innerText || heading.textContent)) || 'dialog').replace(/\\s+/g, ' ').trim(),
+          80
+        );
       }
     } catch (_) {}
   }
@@ -609,6 +684,8 @@ _SNAPSHOT_JS = """
   );
   const scrollY = Math.round(window.scrollY || 0);
   const innerH = window.innerHeight || 800;
+  const maxScroll = Math.max(0, scrollHeight - innerH);
+  const scrollPct = maxScroll > 0 ? Math.min(100, Math.max(0, Math.round((scrollY / maxScroll) * 100))) : 0;
   return {
     url: location.href,
     title: cleanText(document.title || ''),
@@ -621,9 +698,11 @@ _SNAPSHOT_JS = """
       scroll_x: Math.round(window.scrollX || 0),
       scroll_y: scrollY,
       scroll_height: Math.round(scrollHeight),
+      scroll_pct: scrollPct,
       more_above: scrollY > 40,
       more_below: (scrollY + innerH) < (scrollHeight - 40),
     },
+    ...(activeModal ? {active_modal: activeModal} : {}),
     text: cleanText(bodyText.slice(start, end)),
     text_offset: start,
     next_text_offset: end < bodyText.length ? end : null,
@@ -655,16 +734,26 @@ def _resolve_target_iife(selector: str) -> str:
           const cx = r.left + r.width / 2;
           const cy = r.top + r.height / 2;
           const doc = n.ownerDocument || document;
-          const rootHit = (n.getRootNode && n.getRootNode().elementFromPoint) ? n.getRootNode() : doc;
-          if (rootHit !== doc && rootHit.host && doc.elementFromPoint) {{
-            const topHit = doc.elementFromPoint(cx, cy);
-            if (topHit && topHit !== rootHit.host && !rootHit.host.contains(topHit) && !topHit.contains(rootHit.host)) {{
+          const win = doc.defaultView || window;
+          if (cx < 0 || cy < 0 || cx >= (win.innerWidth || 1280) || cy >= (win.innerHeight || 800)) return false;
+          let curTarget = n;
+          let curRoot = (n.getRootNode && n.getRootNode().elementFromPoint) ? n.getRootNode() : doc;
+          let guard = 0;
+          while (curRoot && guard++ < 10) {{
+            const hit = curRoot.elementFromPoint ? curRoot.elementFromPoint(cx, cy) : null;
+            if (!hit) return false;
+            if (hit !== curTarget && !curTarget.contains(hit) && !hit.contains(curTarget)) {{
               return false;
             }}
+            if (curRoot === doc) break;
+            if (curRoot.host) {{
+              curTarget = curRoot.host;
+              curRoot = (curTarget.getRootNode && curTarget.getRootNode().elementFromPoint) ? curTarget.getRootNode() : doc;
+            }} else {{
+              break;
+            }}
           }}
-          const hit = rootHit.elementFromPoint ? rootHit.elementFromPoint(cx, cy) : null;
-          if (!hit) return true;
-          return hit === n || n.contains(hit) || hit.contains(n);
+          return true;
         }} catch (_) {{
           return true;
         }}
@@ -703,7 +792,11 @@ def _resolve_target_iife(selector: str) -> str:
             }}
             if ((host.tagName === 'IFRAME' || host.tagName === 'FRAME') && host.contentDocument) {{
               const fr = host.getBoundingClientRect();
-              searchText(host.contentDocument, needle, offsetX + fr.left, offsetY + fr.top, depth + 1, acc);
+              const hWin = (host.ownerDocument && host.ownerDocument.defaultView) || window;
+              const st = hWin && hWin.getComputedStyle ? hWin.getComputedStyle(host) : null;
+              const bl = st ? (parseFloat(st.borderLeftWidth || '0') || 0) : 0;
+              const bt = st ? (parseFloat(st.borderTopWidth || '0') || 0) : 0;
+              searchText(host.contentDocument, needle, offsetX + fr.left + bl, offsetY + fr.top + bt, depth + 1, acc);
             }}
           }}
         }} catch (_) {{}}
@@ -717,10 +810,16 @@ def _resolve_target_iife(selector: str) -> str:
         if (!snap || !snap.nodes || !Number.isInteger(refId) || refId <= 0) {{
           return {{ stale: true, reason: 'snapshot_missing' }};
         }}
-        if (String(snap.gen) !== refGen || snap.pageKey !== refPageKey || snap.currentPageKey() !== refPageKey) {{
+        if (snap.pageKey !== refPageKey || snap.currentPageKey() !== refPageKey) {{
           return {{ stale: true, reason: 'page_or_snapshot_changed' }};
         }}
-        const entry = snap.nodes.get(refId);
+        const genNodes = (String(snap.gen) === refGen)
+          ? snap.nodes
+          : (snap.history instanceof Map ? snap.history.get(refGen) : null);
+        if (!genNodes) {{
+          return {{ stale: true, reason: 'page_or_snapshot_changed' }};
+        }}
+        const entry = genNodes.get(refId);
         const el = entry && entry.el;
         if (!el || !el.isConnected) return {{ stale: true, reason: 'node_detached' }};
         if (snap.guard(el) !== refGuard) return {{ stale: true, reason: 'node_changed' }};
@@ -852,19 +951,60 @@ def _locate_selector_js(
     return {{ hidden: true }};
   }}
   const doc = el.ownerDocument || document;
+  const docWin = doc.defaultView || window;
   const rootHit = (el.getRootNode && el.getRootNode().elementFromPoint) ? el.getRootNode() : doc;
   const isHit = (tx, ty) => {{
-    if (rootHit !== doc && rootHit.host && doc.elementFromPoint) {{
-      const topHit = doc.elementFromPoint(tx, ty);
-      if (topHit && topHit !== rootHit.host && !rootHit.host.contains(topHit) && !topHit.contains(rootHit.host)) {{
-        return false;
+    const vwLocal = docWin.innerWidth || 1280;
+    const vhLocal = docWin.innerHeight || 800;
+    if (tx < 0 || ty < 0 || tx >= vwLocal || ty >= vhLocal) return false;
+    // Walk composed Shadow DOM host chain up to ownerDocument.
+    let curTarget = el;
+    let curRoot = rootHit;
+    let guard = 0;
+    while (curRoot && guard++ < 10) {{
+      const hit = curRoot.elementFromPoint ? curRoot.elementFromPoint(tx, ty) : null;
+      if (!hit) return false;
+      const matchesTarget = (
+        hit === curTarget
+        || curTarget.contains(hit)
+        || hit.contains(curTarget)
+        || (curTarget === el && el.labels && Array.from(el.labels).some((lb) => lb === hit || lb.contains(hit)))
+      );
+      if (!matchesTarget) return false;
+      if (curRoot === doc) break;
+      if (curRoot.host) {{
+        curTarget = curRoot.host;
+        curRoot = (curTarget.getRootNode && curTarget.getRootNode().elementFromPoint) ? curTarget.getRootNode() : doc;
+      }} else {{
+        break;
       }}
     }}
-    const hit = rootHit.elementFromPoint ? rootHit.elementFromPoint(tx, ty) : null;
-    if (!hit) return true;
-    if (hit === el || el.contains(hit) || hit.contains(el)) return true;
-    if (el.labels && Array.from(el.labels).some((lb) => lb === hit || lb.contains(hit))) return true;
-    return false;
+    // If inside a same-origin iframe, verify the iframe itself is unobstructed in outer documents.
+    if (doc !== document) {{
+      const topX = tx + ox;
+      const topY = ty + oy;
+      if (topX < 0 || topY < 0 || topX >= (window.innerWidth || 1280) || topY >= (window.innerHeight || 800)) {{
+        return false;
+      }}
+      let curDoc = doc;
+      let frameGuard = 0;
+      let outerFrame = null;
+      while (curDoc && curDoc !== document && frameGuard++ < 8) {{
+        const w = curDoc.defaultView;
+        const fr = w && w.frameElement;
+        if (!fr) break;
+        outerFrame = fr;
+        curDoc = fr.ownerDocument;
+      }}
+      if (outerFrame && document.elementFromPoint) {{
+        const topHit = document.elementFromPoint(topX, topY);
+        if (!topHit) return false;
+        if (topHit !== outerFrame && !outerFrame.contains(topHit) && !topHit.contains(outerFrame)) {{
+          return false;
+        }}
+      }}
+    }}
+    return true;
   }};
   const centerX = r.left + r.width / 2;
   const centerY = r.top + r.height / 2;
@@ -902,7 +1042,25 @@ def _locate_selector_js(
     if (isHit(centerX, centerY)) {{
       localCx = centerX;
       localCy = centerY;
-    }} else {{
+      hitVerified = true;
+    }} else if (r.width >= 8 && r.height >= 8) {{
+      // Probe interior fallback points in case a sticky header/badge only overlaps center.
+      const probes = [
+        [r.left + r.width * 0.25, r.top + r.height * 0.5],
+        [r.left + r.width * 0.75, r.top + r.height * 0.5],
+        [r.left + r.width * 0.5, r.top + r.height * 0.75],
+        [r.left + r.width * 0.5, r.top + r.height * 0.25],
+      ];
+      for (const [px, py] of probes) {{
+        if (isHit(px, py)) {{
+          localCx = Math.round(px * 10) / 10;
+          localCy = Math.round(py * 10) / 10;
+          hitVerified = true;
+          break;
+        }}
+      }}
+    }}
+    if (!hitVerified) {{
       return {{ occluded: true }};
     }}
   }}
@@ -952,14 +1110,16 @@ def _select_option_js(selector: str, value: str) -> str:
     || opts.find((o) => (o.textContent || '').trim() === wanted)
     || opts.find((o) => o.value.toLowerCase() === wantedLower)
     || opts.find((o) => (o.textContent || '').trim().toLowerCase() === wantedLower);
-  if (chosen) {{
-    el.value = chosen.value;
-  }} else {{
-    el.value = wanted;
+  if (!chosen) {{
+    return {{ matched: false, value: el.value }};
   }}
+  const win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
+  const desc = Object.getOwnPropertyDescriptor(win.HTMLSelectElement.prototype, 'value');
+  if (desc && desc.set) desc.set.call(el, chosen.value);
+  else el.value = chosen.value;
   el.dispatchEvent(new Event('input', {{ bubbles: true }}));
   el.dispatchEvent(new Event('change', {{ bubbles: true }}));
-  return {{ matched: Boolean(chosen), value: el.value }};
+  return {{ matched: true, value: el.value }};
 }})()
 """
 
@@ -1029,6 +1189,21 @@ def _set_value_fallback_js(selector: str, value: str) -> str:
     return {{ ok: String(el.value || '').length > 0, length: String(el.value || '').length }};
   }}
   if (el.isContentEditable) {{
+    try {{
+      el.focus();
+      const doc = el.ownerDocument || document;
+      const sel = doc.getSelection && doc.getSelection();
+      if (sel) {{
+        const range = doc.createRange();
+        range.selectNodeContents(el);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }}
+      if (doc.execCommand && doc.execCommand('insertText', false, {val_json})) {{
+        const cur = String(el.innerText || el.textContent || '');
+        return {{ ok: cur.length > 0, length: cur.length }};
+      }}
+    }} catch (_) {{}}
     el.textContent = {val_json};
     el.dispatchEvent(new Event('input', {{ bubbles: true }}));
     return {{ ok: String(el.textContent || '').length > 0, length: String(el.textContent || '').length }};
@@ -1049,9 +1224,15 @@ def _read_input_state_js(selector: str) -> str:
   const type = (el.getAttribute('type') || '').toLowerCase();
   const isTextLike = (tag === 'textarea' || (tag === 'input' && !['file','checkbox','radio','button','submit','reset','image'].includes(type)) || el.isContentEditable);
   let length = 0;
-  if ('value' in el) length = String(el.value || '').length;
-  else if (el.isContentEditable) length = String(el.textContent || '').trim().length;
-  return {{ is_text_like: isTextLike, length }};
+  let value = '';
+  if ('value' in el) {{
+    value = String(el.value || '');
+    length = value.length;
+  }} else if (el.isContentEditable) {{
+    value = String(el.innerText || el.textContent || '');
+    length = value.trim().length;
+  }}
+  return {{ is_text_like: isTextLike, length, value: value.slice(0, 256) }};
 }})()
 """
 
@@ -1092,6 +1273,23 @@ _KEY_DEFS: dict[str, tuple[int, str, str]] = {
     "ArrowLeft": (37, "ArrowLeft", "ArrowLeft"),
     "ArrowRight": (39, "ArrowRight", "ArrowRight"),
     "Space": (32, " ", "Space"),
+    "Home": (36, "Home", "Home"),
+    "End": (35, "End", "End"),
+    "PageUp": (33, "PageUp", "PageUp"),
+    "PageDown": (34, "PageDown", "PageDown"),
+    "Insert": (45, "Insert", "Insert"),
+    "F1": (112, "F1", "F1"),
+    "F2": (113, "F2", "F2"),
+    "F3": (114, "F3", "F3"),
+    "F4": (115, "F4", "F4"),
+    "F5": (116, "F5", "F5"),
+    "F6": (117, "F6", "F6"),
+    "F7": (118, "F7", "F7"),
+    "F8": (119, "F8", "F8"),
+    "F9": (120, "F9", "F9"),
+    "F10": (121, "F10", "F10"),
+    "F11": (122, "F11", "F11"),
+    "F12": (123, "F12", "F12"),
 }
 
 

@@ -253,6 +253,7 @@ def confirm_side_agent_stream(payload: dict[str, Any]):
     confirm_id = str(payload.get("confirm_id") or "")
     approved = bool(payload.get("approved", False))
     mode = str(payload.get("mode") or "")
+    input_mode = str(payload.get("input_mode") or "")
     trust_session = bool(payload.get("trust_session", False))
     reject_note = str(payload.get("reject_note") or "").strip()[:320]
     raw_sel = payload.get("selected_profile_ids")
@@ -275,6 +276,7 @@ def confirm_side_agent_stream(payload: dict[str, Any]):
             confirm_id=confirm_id,
             approved=approved,
             mode_override=mode,
+            input_mode_override=input_mode,
             selected_profile_ids=selected_ids,
             draft_overrides=draft_overrides,
             trust_session=trust_session,

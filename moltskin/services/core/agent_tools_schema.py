@@ -7,12 +7,10 @@ from typing import Any
 READ_ONLY_TOOLS = frozenset(
     {
         "list_profiles",
-        "get_profile_detail",
-        "list_pages",
         "snapshot_page",
         "screenshot_page",
+        "wait_for_page",
         "compare_windows_snapshots",
-        "parse_proxy_text",
         "read_window_memory",
         "save_window_memory",
         "load_skill",
@@ -22,6 +20,14 @@ READ_ONLY_TOOLS = frozenset(
         "create_profile",
         "list_calendar_posts",
         "check_proxy_purity",
+        "ai_web_dashboard",
+        "ai_web_check_window",
+        "ecommerce_dashboard",
+        "ecommerce_preflight_store",
+        "scraper_dashboard",
+        "scraper_site_cli_directory",
+        "social_analytics_summary",
+        "social_list_warmup_plans",
     }
 )
 
@@ -414,6 +420,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
                 "type": "object",
                 "properties": {
                     "profile_id": {"type": "string"},
+                    "target_id": {"type": "string", "description": "可选：目标标签页 target_id"},
                     "submit": {"type": "boolean"},
                 },
                 "required": ["profile_id"],
@@ -436,13 +443,14 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "type_text_human",
-            "description": "在当前页面输入贴文、评论或表单内容（零 paste 剪贴板事件；默认 input_mode=auto，社媒/高风控页自动走真人双字母组击键节奏，普通任务自动快速输入；支持用户在确认卡片中直接在线微调文案）。",
+            "description": "在当前页面输入贴文、评论、表单或选择 `<select>` 选项（零 paste 剪贴板事件；支持用户在确认卡片中直接在线微调文案）。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "profile_id": {"type": "string"},
                     "text": {"type": "string", "description": "要输入的正文内容"},
-                    "selector": {"type": "string", "description": "目标输入框 CSS 选择器；已聚焦可留空"},
+                    "selector": {"type": "string", "description": "目标输入框/下拉框选择器（优先 snap-ref:...）；已聚焦可留空"},
+                    "target_id": {"type": "string", "description": "可选：目标标签页 target_id（多标签页时必填防串台）"},
                     "clear": {"type": "boolean"},
                     "input_mode": _INPUT_MODE_SCHEMA,
                 },
@@ -454,19 +462,26 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "click_element",
-            "description": "点击页面元素（默认 input_mode=auto：社媒/高风控页自动使用费茨定律与三次贝塞尔拟人曲线，普通任务自动快速点击）。注意：点击最终「发布/Post/Tweet/发送/提交」按钮时，purpose 必须传 'publish_or_submit'！",
+            "description": "点击页面元素或 `(x, y)` 坐标（支持弹窗处理 `dialog='accept'|'dismiss'`、双击/右键）。注意：点击最终「发布/Post/Tweet/发送/提交」按钮时，purpose 必须传 'publish_or_submit'！",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "profile_id": {"type": "string"},
-                    "selector": {"type": "string", "description": "目标元素：优先传 snapshot_page 返回的 ref（snap-ref:...），自动校验页面新鲜度、节点身份与遮挡；也兼容 CSS 选择器或 text=..."},
+                    "selector": {"type": "string", "description": "目标元素：优先传 snapshot_page 返回的 ref（snap-ref:... 或 frame-ref:...）；也兼容 CSS 或 text=...；坐标点击时可留空"},
+                    "x": {"type": "number", "description": "可选：视口 X 坐标（用于 canvas/地图点击）"},
+                    "y": {"type": "number", "description": "可选：视口 Y 坐标"},
+                    "target_id": {"type": "string", "description": "可选：目标标签页 target_id（多标签页时必填防串台）"},
+                    "button": {"type": "string", "enum": ["left", "right", "middle"]},
+                    "click_count": {"type": "integer", "minimum": 1, "maximum": 3},
+                    "dialog": {"type": "string", "enum": ["accept", "dismiss"], "description": "可选：点击会触发 JS alert/confirm/prompt 弹窗时预先声明处理动作"},
+                    "prompt_text": {"type": "string", "description": "可选：当 dialog='accept' 且为 prompt 弹窗时填入的文本"},
                     "input_mode": _INPUT_MODE_SCHEMA,
                     "purpose": {
                         "type": "string",
                         "enum": ["navigate", "focus_input", "publish_or_submit", "other"],
                     },
                 },
-                "required": ["profile_id", "selector"],
+                "required": ["profile_id"],
             },
         },
     },
@@ -474,12 +489,15 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "scroll_page",
-            "description": "上下滑动页面浏览内容（默认 input_mode=auto：社媒/高风控页自动走惯性衰减滚轮，普通任务自动快速滚动）。",
+            "description": "滑动页面或内部滚动容器（支持 delta_y/delta_x、容器 selector 与 target_id）。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "profile_id": {"type": "string"},
                     "delta_y": {"type": "number"},
+                    "delta_x": {"type": "number"},
+                    "selector": {"type": "string", "description": "可选：要滚动的内部弹窗/侧边栏容器选择器"},
+                    "target_id": {"type": "string", "description": "可选：目标标签页 target_id"},
                     "input_mode": _INPUT_MODE_SCHEMA,
                 },
                 "required": ["profile_id"],
@@ -490,16 +508,70 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "press_key",
-            "description": "在当前窗口按下指定键盘按键（如 Enter, Tab, Escape, Backspace；支持 input_mode=auto/human/fast）。",
+            "description": "在当前窗口按下指定键盘按键或组合键（如 Enter, Tab, Escape, Home, Control+a, Shift+Enter）。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "profile_id": {"type": "string"},
                     "key": {"type": "string"},
+                    "target_id": {"type": "string", "description": "可选：目标标签页 target_id"},
+                    "dialog": {"type": "string", "enum": ["accept", "dismiss"]},
+                    "prompt_text": {"type": "string"},
                     "is_submit": {"type": "boolean"},
                     "input_mode": _INPUT_MODE_SCHEMA,
                 },
                 "required": ["profile_id", "key"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "handle_dialog",
+            "description": "确认或取消当前打开的 JS alert / confirm / prompt 阻塞弹窗。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "profile_id": {"type": "string"},
+                    "accept": {"type": "boolean", "description": "true 确认，false 取消"},
+                    "prompt_text": {"type": "string", "description": "可选：prompt 弹窗输入内容"},
+                    "target_id": {"type": "string"},
+                },
+                "required": ["profile_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "upload_file",
+            "description": "将用户附带的媒体库文件（/api/v1/social-ops/media/...）或本地文件注入网页的 `<input type='file'>`（零 Runtime.enable，支持 Shadow DOM 与 iframe）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "profile_id": {"type": "string"},
+                    "file_paths": {"type": "array", "items": {"type": "string"}, "description": "本地文件路径或 /api/v1/social-ops/media/... URL 列表"},
+                    "selector": {"type": "string", "description": "可选：文件上传控件选择器（默认 input[type='file']，支持 snap-ref:...）"},
+                    "target_id": {"type": "string"},
+                },
+                "required": ["profile_id", "file_paths"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "manage_tab",
+            "description": "列出、新建、切换激活、关闭标签页，或执行后退/前进/刷新（action: list|new|activate|close|back|forward|reload）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "profile_id": {"type": "string"},
+                    "action": {"type": "string", "enum": ["list", "new", "activate", "close", "back", "forward", "reload"]},
+                    "target_id": {"type": "string", "description": "activate/close/back/forward/reload 时指定的标签页 ID"},
+                    "url": {"type": "string", "description": "action='new' 时要打开的 URL"},
+                },
+                "required": ["profile_id", "action"],
             },
         },
     },

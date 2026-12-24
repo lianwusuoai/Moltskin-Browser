@@ -399,17 +399,33 @@ if ($("refreshKernelsBtn")) {
 function renderAgentSkillsList(data) {
   const box = $("agentSkillsList");
   if (!box) return;
+  if ($("helpMcpCmd") && data?.mcp_command) {
+    $("helpMcpCmd").textContent = data.mcp_command;
+  }
   const agents = Array.isArray(data?.agents) ? data.agents : [];
   if (!agents.length) {
     box.innerHTML = `<div class="st-row-desc">暂无可检测的外部 Agent</div>`;
     return;
   }
-  box.innerHTML = agents.map(a => {
-    const dotClass = a.installed ? "ok" : "";
-    const statusText = a.installed
-      ? `<span class="km-state ok">已接入</span>`
-      : `<button class="btn small" type="button" data-agent-skill-install="${esc(a.id)}">安装</button>`;
+  const pathWarn = data?.bin_installed && data?.bin_in_path === false
+    ? `<div class="st-row-desc" style="margin-bottom:8px;color:var(--warn)">提示：CLI 入口已写入 <code class="mono">${esc(data.bin_path || "~/.local/bin/moltskin-browser")}</code>，如终端提示找不到命令，请将 <code class="mono">~/.local/bin</code> 加入系统 PATH。</div>`
+    : "";
+  box.innerHTML = pathWarn + agents.map(a => {
+    const dotClass = a.installed ? (a.skill_outdated || a.symlink_broken ? "warn" : "ok") : "";
+    const skillBtn = a.installed
+      ? (a.skill_outdated || a.symlink_broken
+        ? `<button class="btn small" type="button" data-agent-skill-install="${esc(a.id)}">更新 Skill</button>`
+        : `<span class="km-state ok">Skill 已接入</span>`)
+      : `<button class="btn small" type="button" data-agent-skill-install="${esc(a.id)}">安装 Skill</button>`;
+    const mcpBtn = a.mcp_supported
+      ? (a.mcp_installed
+        ? `<span class="km-state ok" style="margin-left:6px">MCP 已接入</span>`
+        : `<button class="btn small" type="button" style="margin-left:6px" data-agent-mcp-install="${esc(a.id)}">接入 MCP</button>`)
+      : "";
     const hint = a.detected ? "已检测到本机配置目录" : "未检测到配置目录（点击安装会自动创建）";
+    const extraInfo = Array.isArray(a.extra_skill_paths) && a.extra_skill_paths.length
+      ? ` · 同步 ${a.extra_skill_paths.join(", ")}`
+      : "";
     return `
       <div class="km-row">
         <div class="km-main">
@@ -419,10 +435,10 @@ function renderAgentSkillsList(data) {
               <span class="km-ver">${esc(a.name)}</span>
               <span class="km-channel">${esc(hint)}</span>
             </div>
-            <div class="km-desc mono">${esc(a.skill_path || "")}</div>
+            <div class="km-desc mono">${esc((a.skill_path || "") + extraInfo)}</div>
           </div>
         </div>
-        <div class="km-act">${statusText}</div>
+        <div class="km-act">${skillBtn}${mcpBtn}</div>
       </div>`;
   }).join("");
 }
@@ -435,7 +451,9 @@ document.addEventListener("click", (ev) => {
   const uninstK = target.closest("[data-kernel-uninstall]");
   if (uninstK) { uninstallKernelVersion(uninstK.dataset.kernelUninstall); return; }
   const instA = target.closest("[data-agent-skill-install]");
-  if (instA) { installAgentSkills([instA.dataset.agentSkillInstall]); }
+  if (instA) { installAgentSkills([instA.dataset.agentSkillInstall]); return; }
+  const instMcp = target.closest("[data-agent-mcp-install]");
+  if (instMcp) { installAgentMcp([instMcp.dataset.agentMcpInstall]); }
 });
 
 async function loadAgentSkills(silent = true) {
@@ -453,6 +471,17 @@ async function installAgentSkills(targets = null) {
     const data = await api("/agent-skills/install", { method: "POST", body: JSON.stringify(payload) });
     renderAgentSkillsList(data);
     toast(targets ? `已安装 ${targets.join(", ")} Skill` : "已为本机外部 AI Agent 安装 moltskin-browser Skill");
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+async function installAgentMcp(targets = null) {
+  try {
+    const payload = targets ? { targets, toolset: "core" } : { toolset: "core" };
+    const data = await api("/agent-skills/install-mcp", { method: "POST", body: JSON.stringify(payload) });
+    renderAgentSkillsList(data);
+    toast(targets ? `已为 ${targets.join(", ")} 写入 MCP 配置` : "已为外部 AI Agent 写入 MCP 配置");
   } catch (err) {
     toast(err.message, true);
   }

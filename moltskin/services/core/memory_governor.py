@@ -53,11 +53,12 @@ _recent_events: deque[dict[str, Any]] = deque(maxlen=20)
 _event_seq = 0
 _UNSET: Any = object()
 AGENT_ACTIVE_WINDOW_SEC = 30.0
+AGENT_EVICTION_PROTECT_SEC = 120.0
 AUTOMATION_ACTIVE_WINDOW_SEC = 6.0
 _PASSIVE_AGENT_ACTIONS = frozenset({
     "status", "pages", "cdp", "cookies", "live", "live/session", "live/input", "live/control",
 })
-_KNOWN_AGENTS = frozenset({"antigravity", "claude", "codex", "cursor", "moltskin", "cli"})
+_KNOWN_AGENTS = frozenset({"antigravity", "claude", "codex", "cursor", "windsurf", "openclaw", "moltskin", "mcp", "cli"})
 _stats: dict[str, Any] = {
     "total_hibernations": 0,
     "auto_swaps": 0,
@@ -234,7 +235,7 @@ def normalize_agent_name(raw: str | None) -> str:
     val = (raw or "").strip().lower()
     if not val:
         return ""
-    if "antigravity" in val or "gemini" in val:
+    if "antigravity" in val or "gemini" in val or val == "agy":
         return "antigravity"
     if "claude" in val:
         return "claude"
@@ -242,8 +243,14 @@ def normalize_agent_name(raw: str | None) -> str:
         return "codex"
     if "cursor" in val:
         return "cursor"
+    if "windsurf" in val or "codeium" in val:
+        return "windsurf"
+    if "openclaw" in val:
+        return "openclaw"
     if "moltskin" in val:
         return "moltskin"
+    if "mcp" in val:
+        return "mcp"
     if val in _KNOWN_AGENTS:
         return val
     return "cli"
@@ -542,8 +549,12 @@ def protection_reason(
     with _lock:
         lease = _active_leases.get(pid)
         probe_failed = pid in _probe_failures
+        agent_ctrl = dict(_agent_controls[pid]) if pid in _agent_controls else None
     if lease and lease["owner"] != owner:
         return f"时间片执行中 ({lease.get('reason', 'task')})"
+    if agent_ctrl is not None:
+        if (time.time() - float(agent_ctrl.get("last_active_at") or 0.0)) <= AGENT_EVICTION_PROTECT_SEC:
+            return f"AI Agent 操控中 ({agent_ctrl.get('agent', 'agent')})"
     if probe_failed:
         return "调试通道未就绪"
     sess_pid_raw = profile_row.get("pid")

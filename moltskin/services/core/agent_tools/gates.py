@@ -7,11 +7,46 @@ import re
 import threading
 from typing import Any
 
-from .. import db
+from .. import config, db
 from ..agent_memory import _profile_brief, _strip_dir
 from ..agent_tools_schema import _MAX_SNAPSHOT_WINDOWS, READ_ONLY_TOOLS
 from ..secret_store import encrypt
 from .common import _PUBLISH_HINT_RE, _extract_target_profile_ids, _hook
+
+_AT_REF_RE = re.compile(r"^@e?(\d+)$")
+
+
+def _lookup_agent_at_ref_hint(profile_id: str, ref_str: str) -> str:
+    """Resolve `@N` ref stored by run_browser_steps into its element selector + label for publish-gate checking."""
+    m = _AT_REF_RE.match(str(ref_str or "").strip())
+    if not m or not profile_id:
+        return ""
+    norm = f"@{m.group(1)}"
+    safe_pid = re.sub(r"[^A-Za-z0-9_-]", "_", str(profile_id)) or "default"
+    path = config.DATA_DIR / "agent-refs" / f"{safe_pid}.json"
+    if not path.is_file():
+        return ""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        entry = raw.get(profile_id) if isinstance(raw, dict) else None
+        if not isinstance(entry, dict):
+            return ""
+        tid = str(entry.get("last_target_id") or "")
+        targets = entry.get("targets") if isinstance(entry.get("targets"), dict) else {}
+        t_obj = targets.get(tid) if tid else None
+        refs = t_obj.get("refs") if isinstance(t_obj, dict) else None
+        if not isinstance(refs, dict) or norm not in refs:
+            for cand in targets.values():
+                if isinstance(cand, dict) and isinstance(cand.get("refs"), dict) and norm in cand["refs"]:
+                    refs = cand["refs"]
+                    break
+        item = refs.get(norm) if isinstance(refs, dict) else None
+        if isinstance(item, dict):
+            return f"{item.get('selector') or ''} {item.get('label') or ''}".strip()[:200]
+    except Exception:  # noqa: BLE001
+        return ""
+    return ""
+
 
 def _is_high_impact_or_publish(tool_name: str, args: dict[str, Any]) -> bool:
     if tool_name in ("assign_profile_proxy", "stop_profile"):
@@ -34,6 +69,7 @@ def _is_high_impact_or_publish(tool_name: str, args: dict[str, Any]) -> bool:
         if hint and _PUBLISH_HINT_RE.search(hint):
             return True
     if tool_name == "run_browser_steps" and isinstance(args.get("steps"), list):
+        batch_pid = str(args.get("profile_id") or "").strip()
         for st in args["steps"]:
             if not isinstance(st, dict):
                 continue
@@ -50,10 +86,12 @@ def _is_high_impact_or_publish(tool_name: str, args: dict[str, Any]) -> bool:
                     return True
                 from ..cdp_common import lookup_snapshot_ref_hint
 
-                hint = lookup_snapshot_ref_hint(tgt)
+                hint = lookup_snapshot_ref_hint(tgt) or _lookup_agent_at_ref_hint(batch_pid, tgt)
                 if hint and _PUBLISH_HINT_RE.search(hint):
                     return True
     if tool_name == "batch_dispatch_windows" and isinstance(args.get("tasks"), list):
+        from ..cdp_common import lookup_snapshot_ref_hint
+
         for t in args["tasks"]:
             if not isinstance(t, dict):
                 continue
@@ -61,6 +99,9 @@ def _is_high_impact_or_publish(tool_name: str, args: dict[str, Any]) -> bool:
                 return True
             csel = str(t.get("click_selector") or "")
             if csel and _PUBLISH_HINT_RE.search(csel):
+                return True
+            hint = lookup_snapshot_ref_hint(csel)
+            if hint and _PUBLISH_HINT_RE.search(hint):
                 return True
     return False
 
@@ -101,6 +142,12 @@ def _summarize_gate_chip(tool_name: str, args: dict[str, Any]) -> str:
     if tool_name == "run_browser_steps":
         steps = args.get("steps") if isinstance(args.get("steps"), list) else []
         return f"网页动作（{len(steps)} 步）" if steps else "执行网页动作"
+    if tool_name == "handle_dialog":
+        return "处理页面弹窗"
+    if tool_name == "upload_file":
+        return "上传本地文件"
+    if tool_name == "manage_tab":
+        return f"标签页 · {args.get('action') or 'list'}"
     if tool_name == "schedule_calendar_post":
         return "写入发帖排期"
     if tool_name == "manage_calendar_post":
@@ -209,18 +256,37 @@ def describe_tool_call(tool_name: str, args: dict[str, Any]) -> tuple[str, str, 
         return (f"AI 防封窗口 · {args.get('action', '')}", str(args.get("platform") or p_tag or "all"), prof)
     if tool_name == "create_recurring_schedule":
         return (f"创建定时任务 · {args.get('name', '')}", f"{args.get('action', '')} · {args.get('mode') or 'daily'} {args.get('time_of_day') or ''}".strip(), prof)
+    if tool_name == "handle_dialog":
+        return (f"处理页面弹窗 · {p_tag}", "确认" if args.get("accept", True) else "取消", prof)
+    if tool_name == "upload_file":
+        files = args.get("file_paths") or args.get("files") or []
+        cnt = len(files) if isinstance(files, list) else (1 if files else 0)
+        return (f"向网页上传文件 · {p_tag}", f"共 {cnt} 个文件", prof)
+    if tool_name == "manage_tab":
+        return (f"标签页管理 ({args.get('action', 'list')}) · {p_tag}", str(args.get("url") or args.get("target_id") or ""), prof)
     if tool_name == "run_browser_steps":
         steps = args.get("steps") if isinstance(args.get("steps"), list) else []
         _act_names = {
+            "open_or_reuse_tab": "打开/复用标签",
+            "snapshot_text": "读取快照",
             "goto": "跳转",
             "navigate": "跳转",
             "click": "点击",
             "fill": "输入",
+            "select_option": "选择下拉项",
+            "hover": "悬停",
+            "drag": "拖拽",
             "type": "输入",
             "press": "按键",
             "sleep": "等待",
+            "wait_for": "等待条件",
             "wait": "等待",
             "scroll": "滚动",
+            "handle_dialog": "处理弹窗",
+            "go_back": "后退",
+            "go_forward": "前进",
+            "reload": "刷新",
+            "use_tab": "切换标签",
         }
         acts = " → ".join(
             _act_names.get(str(s.get("action") or "").lower(), str(s.get("action") or ""))
@@ -251,6 +317,8 @@ def _needs_confirmation(
         if pids and all(pid in approved_profiles_in_turn for pid in pids):
             return None
         return "account"
+    if tool_name == "manage_tab" and str(args.get("action") or "list").lower() == "list":
+        return None
     if tool_name in READ_ONLY_TOOLS or mode == "auto":
         return None
     high_impact = _is_high_impact_or_publish(tool_name, args)
@@ -284,6 +352,14 @@ def _extract_editable_drafts(remaining_calls: list[dict[str, Any]]) -> list[dict
                     "text": str(args.get("text") or ""),
                 }
             )
+        elif t_name == "run_browser_steps" and isinstance(args.get("steps"), list):
+            prof = _strip_dir(_hook("_profile_brief", _profile_brief)(str(args.get("profile_id") or "")))
+            for s_idx, step in enumerate(args["steps"]):
+                if not isinstance(step, dict) or str(step.get("action") or "").lower() != "fill":
+                    continue
+                val = str(step.get("value") if step.get("value") is not None else step.get("text") or "")
+                if val.strip():
+                    drafts.append({"key": f"{call_id}:step:{s_idx}", "profile": prof, "text": val})
         elif t_name == "batch_dispatch_windows" and isinstance(args.get("tasks"), list):
             for t_idx, task in enumerate(args["tasks"]):
                 if isinstance(task, dict) and str(task.get("text") or "").strip():
@@ -313,6 +389,15 @@ def _apply_draft_overrides(remaining_calls: list[dict[str, Any]], overrides: dic
         if t_name == "type_text_human" and call_id in overrides:
             args["text"] = str(overrides[call_id])
             changed = True
+        elif t_name == "run_browser_steps" and isinstance(args.get("steps"), list):
+            for s_idx, step in enumerate(args["steps"]):
+                key = f"{call_id}:step:{s_idx}"
+                if isinstance(step, dict) and key in overrides:
+                    if "value" in step or "text" not in step:
+                        step["value"] = str(overrides[key])
+                    else:
+                        step["text"] = str(overrides[key])
+                    changed = True
         elif t_name == "batch_dispatch_windows" and isinstance(args.get("tasks"), list):
             for t_idx, task in enumerate(args["tasks"]):
                 key = f"{call_id}:{t_idx}"

@@ -635,9 +635,13 @@ function buildInteractiveConfirmCard(ev, botContainer) {
     card.querySelectorAll("input").forEach((i) => { i.onchange = updateCount; });
     updateCount();
 
+    let pickerResolved = false;
     const submitPicker = async (approved) => {
+      if (pickerResolved || agentState.streaming || card.dataset.superseded === "1") return;
       const selected = [...card.querySelectorAll("input:checked")].map((i) => i.value);
       if (approved && !selected.length) return toast("请至少勾选 1 个目标窗口", true);
+      pickerResolved = true;
+      card.dataset.resolved = "1";
       card.querySelectorAll("input").forEach((i) => { i.disabled = true; });
       const pickedName = (candidates.find((c) => c.id === selected[0]) || {}).name || "";
       card.querySelector(".agent-confirm-btns").innerHTML = approved
@@ -649,6 +653,7 @@ function buildInteractiveConfirmCard(ev, botContainer) {
         approved,
         selected_profile_ids: selected,
         mode: agentState.mode,
+        input_mode: agentState.inputMode,
       }, botContainer);
     };
     card.querySelector('[data-cfm="yes"]').onclick = () => submitPicker(true);
@@ -836,10 +841,11 @@ function buildInteractiveConfirmCard(ev, botContainer) {
 
   let isResolved = false;
   const onKeyShortcut = (e) => {
-    if (isResolved || !card.isConnected) {
+    if (isResolved || !card.isConnected || card.dataset.superseded === "1") {
       document.removeEventListener("keydown", onKeyShortcut);
       return;
     }
+    if (!agentState.open || agentState.streaming) return;
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
       e.preventDefault();
       resolveCard(true);
@@ -848,7 +854,7 @@ function buildInteractiveConfirmCard(ev, botContainer) {
   document.addEventListener("keydown", onKeyShortcut);
 
   const resolveCard = async (approved) => {
-    if (isResolved) return;
+    if (isResolved || agentState.streaming || card.dataset.superseded === "1") return;
     const selectedPids = winChks.length
       ? winChks.filter((c) => c.checked).map((c) => c.value)
       : undefined;
@@ -875,6 +881,7 @@ function buildInteractiveConfirmCard(ev, botContainer) {
     });
 
     isResolved = true;
+    card.dataset.resolved = "1";
     document.removeEventListener("keydown", onKeyShortcut);
     agentState.awaitingConfirmPids.clear();
     syncAgentMonitorChrome();
@@ -905,6 +912,7 @@ function buildInteractiveConfirmCard(ev, botContainer) {
       autofill_overrides: Object.keys(autofillOverrides).length ? autofillOverrides : undefined,
       trust_session: trustSession,
       mode: agentState.mode,
+      input_mode: agentState.inputMode,
     }, botContainer);
   };
   card.querySelector('[data-cfm="yes"]').onclick = () => resolveCard(true);

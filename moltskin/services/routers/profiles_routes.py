@@ -1196,20 +1196,33 @@ def batch_profiles(payload: BatchRequest, request: Request):
 
 
 @router.get("/api/v1/default-browser")
-def api_get_default_browser():
-    from ..core import default_browser
+def api_get_default_browser(request: Request, create_if_missing: bool = True):
+    from ..core import default_browser, security
 
-    return {"data": default_browser.get_default_browser_state(create_if_missing=True)}
+    target_pid = default_browser.get_default_browser_id() or default_browser.DEFAULT_BROWSER_ID
+    auth = getattr(getattr(request, "state", None), "auth", None)
+    ok, code, msg = security.check_profile_acl(auth, [target_pid])
+    if not ok:
+        raise HTTPException(403, detail={"code": code, "message": msg})
+    return {"data": default_browser.get_default_browser_state(create_if_missing=create_if_missing)}
 
 
 @router.put("/api/v1/default-browser")
-def api_set_default_browser(payload: dict[str, Any]):
-    from ..core import default_browser
+def api_set_default_browser(request: Request, payload: dict[str, Any]):
+    from ..core import default_browser, security
 
+    auth = getattr(getattr(request, "state", None), "auth", None)
     if payload.get("create_default"):
+        ok, code, msg = security.check_profile_acl(auth, [default_browser.DEFAULT_BROWSER_ID])
+        if not ok:
+            raise HTTPException(403, detail={"code": code, "message": msg})
         prof = default_browser.ensure_default_browser(create_if_missing=True)
         return {"data": default_browser.get_default_browser_state(create_if_missing=True) if prof else {}}
     pid = str(payload.get("profile_id") or "").strip()
+    if pid:
+        ok, code, msg = security.check_profile_acl(auth, [pid])
+        if not ok:
+            raise HTTPException(403, detail={"code": code, "message": msg})
     try:
         default_browser.set_default_browser(pid)
     except KeyError as exc:
@@ -1220,9 +1233,14 @@ def api_set_default_browser(payload: dict[str, Any]):
 
 
 @router.post("/api/v1/default-browser/launch")
-def api_launch_default_browser(payload: dict[str, Any] | None = None):
-    from ..core import default_browser
+def api_launch_default_browser(request: Request, payload: dict[str, Any] | None = None):
+    from ..core import default_browser, security
 
+    target_pid = default_browser.get_default_browser_id() or default_browser.DEFAULT_BROWSER_ID
+    auth = getattr(getattr(request, "state", None), "auth", None)
+    ok, code, msg = security.check_profile_acl(auth, [target_pid])
+    if not ok:
+        raise HTTPException(403, detail={"code": code, "message": msg})
     body = payload or {}
     try:
         res = default_browser.launch_default_browser(

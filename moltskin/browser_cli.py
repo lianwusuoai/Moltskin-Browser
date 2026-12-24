@@ -27,11 +27,17 @@ from typing import Any
 import unicodedata
 from urllib.parse import urlparse
 
+import httpx
 from moltskin.client import MoltskinClient, MoltskinError, detect_caller_agent
 from moltskin.input_mode import InputMode, normalize_input_mode, parse_request_input_mode, resolve_input_mode
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILL_SOURCE_DIR = ROOT / "skills" / "moltskin-browser"
+_PACKAGED_SKILL_DIR = Path(__file__).resolve().parent / "_skills" / "moltskin-browser"
+SKILL_SOURCE_DIR = (
+    ROOT / "skills" / "moltskin-browser"
+    if (ROOT / "skills" / "moltskin-browser" / "SKILL.md").is_file()
+    else _PACKAGED_SKILL_DIR
+)
 
 _REF_RE = re.compile(r"^@e?(\d+)$")
 
@@ -294,22 +300,37 @@ def _format_social_calendar_table(tasks: list[dict[str, Any]]) -> str:
     return "\n".join(out)
 
 
+_PERMANENT_CODES = {
+    "UNEXPECTED_DIALOG",
+    "PROFILE_NOT_FOUND",
+    "TARGET_NOT_FOUND",
+    "NOT_RUNNING",
+    "STALE_ELEMENT_REF",
+    "STALE_FRAME_REF",
+    "ELEMENT_DISABLED",
+    "NOT_EDITABLE",
+    "SCOPE_DENIED",
+    "PROFILE_ACL_DENIED",
+    "INVALID_URL",
+    "URL_SCHEME_BLOCKED",
+}
+
+
 def _is_transient_error(exc: Exception) -> bool:
     if isinstance(exc, BrowserCLIError):
         return exc.transient
     if isinstance(exc, MoltskinError):
-        if exc.code == "UNEXPECTED_DIALOG":
+        code = (exc.code or "").upper()
+        if code in _PERMANENT_CODES:
             return False
         if exc.status in _TRANSIENT_HTTP_STATUSES:
             return True
-        code = (exc.code or "").upper()
         if code in _TRANSIENT_CODES:
             return True
         msg = (exc.message or "").lower()
         return any(
             kw in msg
             for kw in (
-                "not found",
                 "detached",
                 "not visible",
                 "timed out",
@@ -408,6 +429,11 @@ class _RefCacheStore:
                 if change(data):
                     fd, path = tempfile.mkstemp(dir=self.path.parent)
                     try:
+                        if os.name != "nt":
+                            try:
+                                os.fchmod(fd, 0o600)
+                            except OSError:
+                                pass
                         with os.fdopen(fd, "w", encoding="utf-8") as stream:
                             stream.write(json.dumps(data, ensure_ascii=False))
                         os.replace(path, self.path)
@@ -438,14 +464,22 @@ class _RefCacheStore:
         refs = target.get("refs")
         return refs if isinstance(refs, dict) else {}
 
-    def load_profile_state(self, profile_id: str) -> tuple[str, dict[str, dict[str, Any]], str]:
+    def load_profile_state(
+        self, profile_id: str, *, session_key: str = ""
+    ) -> tuple[str, dict[str, dict[str, Any]], str]:
         try:
             entry = self._read().get(profile_id)
         except OSError:
             return "", {}, ""
         if not isinstance(entry, dict):
             return "", {}, ""
-        tid = str(entry.get("last_target_id") or "")
+        tid = ""
+        if session_key:
+            sess_map = entry.get("sessions")
+            if isinstance(sess_map, dict):
+                tid = str(sess_map.get(session_key) or "")
+        if not tid:
+            tid = str(entry.get("last_target_id") or "")
         targets = entry.get("targets")
         target = targets.get(tid) if isinstance(targets, dict) else None
         if not isinstance(target, dict):
@@ -453,7 +487,13 @@ class _RefCacheStore:
         return tid, self._fresh_refs(target), str(target.get("document_key") or "")
 
     def select_target(
-        self, profile_id: str, target_id: str, *, url: str = "", refs: dict[str, dict[str, Any]] | None = None,
+        self,
+        profile_id: str,
+        target_id: str,
+        *,
+        url: str = "",
+        refs: dict[str, dict[str, Any]] | None = None,
+        session_key: str = "",
     ) -> dict[str, dict[str, Any]] | None:
         """Keep the selected tab separately from its optional document snapshot.
 
@@ -477,12 +517,30 @@ class _RefCacheStore:
                 previous = {}
             changed = entry.get("last_target_id") != target_id
             entry["last_target_id"] = target_id
+            if session_key:
+                sess_map = entry.get("sessions")
+                if not isinstance(sess_map, dict):
+                    entry["sessions"] = sess_map = {}
+                if sess_map.get(session_key) != target_id:
+                    sess_map[session_key] = target_id
+                    changed = True
+                while len(sess_map) > 16:
+                    sess_map.pop(next(iter(sess_map)))
             if refs:
                 now = time.time()
                 for key in list(targets):
                     if not self._fresh(targets[key], now):
                         del targets[key]
                 targets[target_id] = {"ts": now, "refs": refs, "document_key": self.document_key(url)}
+                # Prune completely stale unrelated profile entries to keep cli_refs.json bounded.
+                for pid_k in list(data):
+                    if pid_k == profile_id:
+                        continue
+                    ent = data.get(pid_k)
+                    if isinstance(ent, dict):
+                        tmap = ent.get("targets")
+                        if isinstance(tmap, dict) and tmap and not any(self._fresh(v, now) for v in tmap.values()):
+                            del data[pid_k]
                 return True
             if refs is None and (not previous.get("document_key") or not url or self.document_key(url) == previous["document_key"]):
                 selected = self._fresh_refs(previous)
@@ -538,11 +596,15 @@ class MoltskinBrowserSession:
         output_stream: Any = None,
         persist_refs: bool = False,
         refs_store_path: Path | None = None,
+        session_key: str = "",
     ):
         self.client = client
         self.active_profile_id = profile_id
         self.active_target_id = target_id
         self.active_url: str = ""
+        self._session_key: str = str(
+            session_key or os.environ.get("MOLTSKIN_SESSION_ID", "") or detect_caller_agent() or ""
+        ).strip()
         if input_mode is not None and str(input_mode).strip():
             self.input_mode: InputMode = normalize_input_mode(input_mode, default="auto")
             self._pace_override: bool | None = bool(pace) if pace is not None else None
@@ -616,7 +678,9 @@ class MoltskinBrowserSession:
         if self.active_target_id:
             self._select_tab(self.active_target_id)
             return
-        last_tid, refs, saved_document = self._ref_store.load_profile_state(self.active_profile_id)
+        last_tid, refs, saved_document = self._ref_store.load_profile_state(
+            self.active_profile_id, session_key=self._session_key
+        )
         if not last_tid:
             return
         try:
@@ -644,7 +708,11 @@ class MoltskinBrowserSession:
             self.active_url = ""
         if self._ref_store is not None and target_id:
             saved = self._ref_store.select_target(
-                self.active_profile_id, target_id, refs={} if invalidate else None, url=url,
+                self.active_profile_id,
+                target_id,
+                refs={} if invalidate else None,
+                url=url,
+                session_key=self._session_key,
             )
             if saved is not None:
                 self._refs = saved
@@ -769,6 +837,7 @@ class MoltskinBrowserSession:
             running = True
             self.active_profile_id = pid
             self.active_target_id = ""
+            self.active_url = ""
             self._refs.clear()
         return {
             "id": pid,
@@ -964,13 +1033,14 @@ class MoltskinBrowserSession:
     def capture_network_json(
         self,
         url: str,
-        url_patterns: list[str] | tuple[str, ...],
+        url_patterns: list[str] | tuple[str, ...] | str,
         *,
         timeout: float = 8.0,
         min_captures: int = 1,
         max_captures: int = 6,
         settle_seconds: float = 0.35,
     ) -> dict[str, Any]:
+        pats = [url_patterns] if isinstance(url_patterns, str) else list(url_patterns)
         pid = self._require_profile()
         tab, _ = _choose_tab(self.client.list_pages(pid), url)
         tab = tab or self.client.new_page(pid, url="about:blank")
@@ -979,7 +1049,7 @@ class MoltskinBrowserSession:
         return self.client.capture_network_json(
             pid,
             url,
-            url_patterns,
+            pats,
             target_id=chosen_tid,
             timeout=timeout,
             min_captures=min_captures,
@@ -1113,15 +1183,19 @@ class MoltskinBrowserSession:
             needle = raw[len("loc=href:") :].strip()
             for el in self._refs.values():
                 if needle and needle in str(el.get("href") or ""):
-                    return str(el["selector"])
-            escaped = needle.replace('"', '\\"')
+                    sel_v = str(el.get("ref") or el.get("selector") or "")
+                    if sel_v:
+                        return sel_v
+            escaped = needle.replace("\\", "\\\\").replace('"', '\\"')
             return f'a[href*="{escaped}"]'
 
         if raw.startswith("loc=text:"):
             needle = raw[len("loc=text:") :].strip().lower()
             for el in self._refs.values():
                 if needle and needle in str(el.get("label") or "").lower():
-                    return str(el["selector"])
+                    sel_v = str(el.get("ref") or el.get("selector") or "")
+                    if sel_v:
+                        return sel_v
             raise BrowserCLIError(
                 "ELEMENT_NOT_FOUND",
                 f"No element matching '{raw}' in latest snapshot. Refresh with snapshot_text().",
@@ -1137,7 +1211,9 @@ class MoltskinBrowserSession:
                 el_role = str(el.get("role") or el.get("tag") or "").lower()
                 el_label = str(el.get("label") or "").lower()
                 if el_role == role_l and (not label_l or label_l in el_label):
-                    return str(el["selector"])
+                    sel_v = str(el.get("ref") or el.get("selector") or "")
+                    if sel_v:
+                        return sel_v
             raise BrowserCLIError(
                 "ELEMENT_NOT_FOUND",
                 f"No element matching '{raw}' in latest snapshot.",
@@ -1180,6 +1256,16 @@ class MoltskinBrowserSession:
                 if not retry_cdp_timeout and isinstance(exc, MoltskinError) and exc.code == "CDP_TIMEOUT":
                     raise
                 match = _REF_RE.fullmatch(target.strip()) if target else None
+                if match and isinstance(exc, MoltskinError) and exc.code in ("STALE_ELEMENT_REF", "STALE_FRAME_REF"):
+                    norm_ref = f"@{match.group(1)}"
+                    expected = self._refs.pop(norm_ref, None)
+                    if expected and self._ref_store:
+                        self._ref_store.discard_ref(self.active_profile_id, self.active_target_id, norm_ref, expected)
+                    raise BrowserCLIError(
+                        exc.code,
+                        f"{norm_ref} is stale because the page or element changed. Call snapshot_text() to refresh refs.",
+                        transient=False,
+                    ) from exc
                 if match and isinstance(exc, MoltskinError) and exc.code in ("ELEMENT_NOT_FOUND", "ELEMENT_DETACHED"):
                     self._check_missing_ref(f"@{match.group(1)}")
                     if attempt + 1 < attempts:
@@ -1502,6 +1588,11 @@ class MoltskinBrowserSession:
     ) -> dict[str, Any]:
         """Pause for human handoff (2FA / login / CAPTCHA) and auto-resume when condition is satisfied."""
         pid = self._require_profile()
+        if hasattr(self.client, "focus_profile"):
+            try:
+                self.client.focus_profile(pid)
+            except Exception:  # noqa: BLE001 - best-effort foreground focus
+                pass
         _notify_desktop("Moltskin 需要人工接管", reason)
         self.log(f"[HANDOFF] profile={pid} reason={reason}")
 
@@ -1518,19 +1609,40 @@ class MoltskinBrowserSession:
                     )
                     cur_url = str(snap.get("url") or "")
                     if snap.get("target_id") and snap["target_id"] != self.active_target_id:
-                        self._select_tab(str(snap["target_id"]), url=cur_url)
+                        self._select_tab(str(snap["target_id"]), invalidate=True, url=cur_url)
                     cur_text = str(snap.get("text") or "")
                     cur_els = snap.get("elements") or []
                     url_ok = (not url_contains) or (url_contains in cur_url)
                     text_ok = (not text) or (text in cur_text)
-                    sel_ok = (not selector) or any(
-                        str(el.get("selector") or "") == selector
-                        or selector.lower() in str(el.get("label") or "").lower()
-                        for el in cur_els
-                    )
+                    sel_ok = True
+                    if selector:
+                        sel_ok = any(
+                            str(el.get("selector") or "") == selector
+                            or selector.lower() in str(el.get("label") or "").lower()
+                            for el in cur_els
+                        )
+                        if not sel_ok and hasattr(self.client, "wait_for"):
+                            try:
+                                self.client.wait_for(
+                                    pid,
+                                    selector=selector,
+                                    state="visible",
+                                    target_id=self.active_target_id,
+                                    timeout=0.35,
+                                )
+                                sel_ok = True
+                            except Exception:  # noqa: BLE001
+                                sel_ok = False
                     if url_ok and text_ok and sel_ok:
+                        if cur_url and cur_url != self.active_url:
+                            self._select_tab(self.active_target_id, invalidate=True, url=cur_url)
+                        else:
+                            self._refs.clear()
                         self.log(f"[HANDOFF_RESUMED] url={cur_url}")
                         return {"resumed": True, "url": cur_url, "target_id": self.active_target_id}
+                except MoltskinError as exc:
+                    if exc.code in ("NOT_RUNNING", "PROFILE_NOT_FOUND", "TARGET_NOT_FOUND", "UNAUTHORIZED"):
+                        raise BrowserCLIError(exc.code, f"Handoff aborted: {exc.message}", transient=False) from exc
                 except Exception:  # noqa: BLE001
                     pass
                 time.sleep(max(0.1, float(poll_interval)))
@@ -1543,6 +1655,7 @@ class MoltskinBrowserSession:
         if sys.stdin.isatty():
             print(f"[HANDOFF] {reason} — 完成后按 Enter 继续…", file=sys.stderr, flush=True)
             input()
+            self._refs.clear()
             return {"resumed": True, "target_id": self.active_target_id}
 
         raise BrowserCLIError(
@@ -1558,16 +1671,40 @@ class MoltskinBrowserSession:
             pid, expression, target_id=self.active_target_id, isolated=isolated, await_promise=await_promise
         )
 
-    def screenshot(self, path: str | None = None, *, full_page: bool = False) -> str:
+    def screenshot(self, path: str | None = None, *, full_page: bool = False, format: str = "png") -> str:
         pid = self._require_profile()
-        res = self.client.screenshot(pid, target_id=self.active_target_id, full_page=full_page, format="png")
+        fmt = "jpeg" if str(format or "").lower() in ("jpg", "jpeg") else "png"
+        ext = "jpg" if fmt == "jpeg" else "png"
+        res = self.client.screenshot(pid, target_id=self.active_target_id, full_page=full_page, format=fmt)
         b64 = res.get("data_base64") or res.get("data") or ""
         if not b64:
             raise BrowserCLIError("SCREENSHOT_EMPTY", "Screenshot response contained no image data.", transient=True)
-        out_path = Path(path).expanduser() if path else Path(tempfile.gettempdir()) / f"moltskin-shot-{int(time.time())}.png"
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_bytes(base64.b64decode(b64))
-        return str(out_path)
+        raw = base64.b64decode(b64)
+        if path:
+            out_path = Path(path).expanduser()
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_bytes(raw)
+            return str(out_path)
+        shot_dir = Path.home() / ".cache" / "moltskin" / "shots"
+        try:
+            shot_dir.mkdir(parents=True, exist_ok=True)
+            if os.name != "nt":
+                os.chmod(shot_dir, 0o700)
+        except OSError:
+            shot_dir = Path(tempfile.gettempdir())
+        fd, tmp_name = tempfile.mkstemp(prefix=f"moltskin-shot-{int(time.time() * 1000)}-", suffix=f".{ext}", dir=shot_dir)
+        try:
+            if os.name != "nt":
+                try:
+                    os.fchmod(fd, 0o600)
+                except OSError:
+                    pass
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(raw)
+        except Exception:
+            Path(tmp_name).unlink(missing_ok=True)
+            raise
+        return tmp_name
 
     def log(self, *args: Any) -> None:
         text = " ".join(
@@ -1881,9 +2018,15 @@ ALLOWED_BATCH_ACTIONS = frozenset(
         "fill",
         "select_option",
         "hover",
+        "drag",
         "press",
         "scroll",
         "wait_for",
+        "handle_dialog",
+        "go_back",
+        "go_forward",
+        "reload",
+        "use_tab",
         "sleep",
     }
 )
@@ -1900,6 +2043,8 @@ def execute_steps(
     steps: list[dict[str, Any]],
     *,
     max_steps: int = 20,
+    cancel_event: Any = None,
+    return_on_error: bool = False,
 ) -> dict[str, Any]:
     """Execute a whitelisted list of structured browser steps (no exec/shell, safe for built-in Agent)."""
     if not isinstance(steps, list) or not steps:
@@ -1911,6 +2056,19 @@ def execute_steps(
     last_snapshot = ""
 
     for idx, step in enumerate(steps, start=1):
+        if cancel_event is not None and getattr(cancel_event, "is_set", lambda: False)():
+            if return_on_error:
+                return {
+                    "ok": False,
+                    "cancelled": True,
+                    "failed_step": idx,
+                    "steps_executed": len(results),
+                    "active_target_id": session.active_target_id,
+                    "results": results,
+                    "last_snapshot": last_snapshot,
+                    "error": "Batch cancelled by user.",
+                }
+            raise BrowserCLIError("CANCELLED", "Batch cancelled by user.", transient=False)
         if not isinstance(step, dict):
             raise BrowserCLIError("INVALID_STEP", f"Step #{idx} must be an object.", transient=False)
         action = str(step.get("action") or "").strip().lower()
@@ -1921,82 +2079,163 @@ def execute_steps(
                 transient=False,
             )
 
-        if action == "open_or_reuse_tab":
-            url = str(step.get("url") or "").strip()
-            res = session.open_or_reuse_tab(
-                url,
-                wait=bool(step.get("wait", True)),
-                timeout=float(step.get("timeout", 20.0)),
-            )
-            results.append({"step": idx, "action": action, "url": res.get("url", url), "reused": bool(res.get("reused"))})
-        elif action == "snapshot_text":
-            snap = session.snapshot_text(
-                max_elements=int(step.get("max_elements", 80)),
-                include_text=bool(step.get("include_text", True)),
-                text_limit=int(step.get("text_limit", 2400)),
-                scope=str(step.get("scope") or "all"),
-            )
-            last_snapshot = snap
-            results.append({"step": idx, "action": action, "chars": len(snap)})
-        elif action == "click":
-            target = str(step.get("target") or step.get("selector") or "").strip()
-            step_mode = _step_input_override(step, session.input_mode)
-            res = session.click(
-                target,
-                button=str(step.get("button") or "left"),
-                click_count=int(step.get("click_count", 1)),
-                humanize=step_mode,
-                speed=float(step.get("speed") or 1.0),
-            )
-            results.append({"step": idx, "action": action, "target": target, "ok": True, "selector": res.get("selector", "")})
-        elif action == "fill":
-            target = str(step.get("target") or step.get("selector") or "").strip()
-            val = str(step.get("value") if step.get("value") is not None else step.get("text") or "")
-            step_mode = _step_input_override(step, session.input_mode)
-            res = session.fill(
-                target,
-                val,
-                clear=bool(step.get("clear", True)),
-                submit=bool(step.get("submit", False)),
-                humanize=step_mode,
-                speed=float(step.get("speed") or 1.0),
-            )
-            results.append({"step": idx, "action": action, "target": target, "chars": len(val), "ok": True})
-        elif action == "select_option":
-            target = str(step.get("target") or step.get("selector") or "").strip()
-            val = str(step.get("value") if step.get("value") is not None else step.get("text") or "")
-            step_mode = _step_input_override(step, session.input_mode)
-            session.select_option(target, val, humanize=step_mode)
-            results.append({"step": idx, "action": action, "target": target, "value": val, "ok": True})
-        elif action == "hover":
-            target = str(step.get("target") or step.get("selector") or "").strip()
-            step_mode = _step_input_override(step, session.input_mode)
-            session.hover(target, humanize=step_mode, speed=float(step.get("speed") or 1.0))
-            results.append({"step": idx, "action": action, "target": target, "ok": True})
-        elif action == "press":
-            key = str(step.get("key") or "Enter")
-            step_mode = _step_input_override(step, session.input_mode)
-            session.press(key, humanize=step_mode, speed=float(step.get("speed") or 1.0))
-            results.append({"step": idx, "action": action, "key": key, "ok": True})
-        elif action == "scroll":
-            dy = float(step.get("delta_y", 600))
-            dx = float(step.get("delta_x", 0))
-            step_mode = _step_input_override(step, session.input_mode)
-            session.scroll(delta_y=dy, delta_x=dx, humanize=step_mode, speed=float(step.get("speed") or 1.0))
-            results.append({"step": idx, "action": action, "delta_y": dy, "ok": True})
-        elif action == "wait_for":
-            res = session.wait_for(
-                selector=step.get("selector") or step.get("target"),
-                text=step.get("text"),
-                url_contains=step.get("url_contains"),
-                state=str(step.get("state") or "visible"),
-                timeout=float(step.get("timeout", 15.0)),
-            )
-            results.append({"step": idx, "action": action, "ok": True, "matched": res})
-        elif action == "sleep":
-            secs = max(0.0, min(5.0, float(step.get("seconds", 0.5))))
-            time.sleep(secs)
-            results.append({"step": idx, "action": action, "seconds": secs})
+        try:
+            if action == "open_or_reuse_tab":
+                url = str(step.get("url") or "").strip()
+                res = session.open_or_reuse_tab(
+                    url,
+                    wait=bool(step.get("wait", True)),
+                    timeout=float(step.get("timeout", 20.0)),
+                )
+                results.append({"step": idx, "action": action, "url": res.get("url", url), "reused": bool(res.get("reused"))})
+            elif action == "snapshot_text":
+                snap = session.snapshot_text(
+                    max_elements=int(step.get("max_elements", 80)),
+                    include_text=bool(step.get("include_text", True)),
+                    text_limit=int(step.get("text_limit", 2400)),
+                    scope=str(step.get("scope") or "all"),
+                )
+                last_snapshot = snap
+                results.append({"step": idx, "action": action, "chars": len(snap)})
+            elif action == "click":
+                target = str(step.get("target") or step.get("selector") or "").strip()
+                step_mode = _step_input_override(step, session.input_mode)
+                res = session.click(
+                    target or None,
+                    x=float(step["x"]) if step.get("x") is not None else None,
+                    y=float(step["y"]) if step.get("y") is not None else None,
+                    button=str(step.get("button") or "left"),
+                    click_count=int(step.get("click_count", 1)),
+                    humanize=step_mode,
+                    speed=float(step.get("speed") or 1.0),
+                    dialog=str(step["dialog"]) if step.get("dialog") else None,
+                    prompt_text=str(step.get("prompt_text") or ""),
+                )
+                rec: dict[str, Any] = {
+                    "step": idx,
+                    "action": action,
+                    "target": target,
+                    "ok": True,
+                    "selector": res.get("selector", ""),
+                }
+                if res.get("popups"):
+                    rec["popups"] = res["popups"]
+                    if step.get("switch_to_popup") and isinstance(res["popups"], list) and res["popups"][0].get("target_id"):
+                        session.use_tab(str(res["popups"][0]["target_id"]))
+                if res.get("dialogs"):
+                    rec["dialogs"] = res["dialogs"]
+                results.append(rec)
+            elif action == "fill":
+                target = str(step.get("target") or step.get("selector") or "").strip()
+                val = str(step.get("value") if step.get("value") is not None else step.get("text") or "")
+                step_mode = _step_input_override(step, session.input_mode)
+                res = session.fill(
+                    target,
+                    val,
+                    clear=bool(step.get("clear", True)),
+                    submit=bool(step.get("submit", False)),
+                    humanize=step_mode,
+                    speed=float(step.get("speed") or 1.0),
+                )
+                results.append({"step": idx, "action": action, "target": target, "chars": len(val), "ok": True})
+            elif action == "select_option":
+                target = str(step.get("target") or step.get("selector") or "").strip()
+                val = str(step.get("value") if step.get("value") is not None else step.get("text") or "")
+                step_mode = _step_input_override(step, session.input_mode)
+                session.select_option(target, val, humanize=step_mode)
+                results.append({"step": idx, "action": action, "target": target, "value": val, "ok": True})
+            elif action == "hover":
+                target = str(step.get("target") or step.get("selector") or "").strip()
+                step_mode = _step_input_override(step, session.input_mode)
+                session.hover(
+                    target or None,
+                    x=float(step["x"]) if step.get("x") is not None else None,
+                    y=float(step["y"]) if step.get("y") is not None else None,
+                    humanize=step_mode,
+                    speed=float(step.get("speed") or 1.0),
+                )
+                results.append({"step": idx, "action": action, "target": target, "ok": True})
+            elif action == "drag":
+                src = str(step.get("source") or step.get("source_selector") or "").strip()
+                tgt = str(step.get("target") or step.get("target_selector") or "").strip()
+                step_mode = _step_input_override(step, session.input_mode)
+                session.drag(
+                    src or None,
+                    tgt or None,
+                    source_x=float(step["source_x"]) if step.get("source_x") is not None else None,
+                    source_y=float(step["source_y"]) if step.get("source_y") is not None else None,
+                    target_x=float(step["target_x"]) if step.get("target_x") is not None else None,
+                    target_y=float(step["target_y"]) if step.get("target_y") is not None else None,
+                    humanize=step_mode,
+                    speed=float(step.get("speed") or 1.0),
+                )
+                results.append({"step": idx, "action": action, "source": src, "target": tgt, "ok": True})
+            elif action == "press":
+                key = str(step.get("key") or "Enter")
+                step_mode = _step_input_override(step, session.input_mode)
+                session.press(key, humanize=step_mode, speed=float(step.get("speed") or 1.0))
+                results.append({"step": idx, "action": action, "key": key, "ok": True})
+            elif action == "scroll":
+                dy = float(step.get("delta_y", 600))
+                dx = float(step.get("delta_x", 0))
+                target = str(step.get("target") or step.get("selector") or "").strip()
+                step_mode = _step_input_override(step, session.input_mode)
+                session.scroll(
+                    delta_y=dy,
+                    delta_x=dx,
+                    selector=target or None,
+                    x=float(step["x"]) if step.get("x") is not None else None,
+                    y=float(step["y"]) if step.get("y") is not None else None,
+                    humanize=step_mode,
+                    speed=float(step.get("speed") or 1.0),
+                )
+                results.append({"step": idx, "action": action, "delta_y": dy, "ok": True})
+            elif action == "wait_for":
+                res = session.wait_for(
+                    selector=step.get("selector") or step.get("target"),
+                    text=step.get("text"),
+                    url_contains=step.get("url_contains"),
+                    state=str(step.get("state") or "visible"),
+                    timeout=float(step.get("timeout", 15.0)),
+                )
+                results.append({"step": idx, "action": action, "ok": True, "matched": res})
+            elif action == "handle_dialog":
+                res = session.handle_dialog(
+                    accept=bool(step.get("accept", True)),
+                    prompt_text=str(step.get("prompt_text") or ""),
+                )
+                results.append({"step": idx, "action": action, "ok": True, **res})
+            elif action == "go_back":
+                res = session.go_back()
+                results.append({"step": idx, "action": action, "ok": True, "url": res.get("url", "")})
+            elif action == "go_forward":
+                res = session.go_forward()
+                results.append({"step": idx, "action": action, "ok": True, "url": res.get("url", "")})
+            elif action == "reload":
+                res = session.reload()
+                results.append({"step": idx, "action": action, "ok": True, "url": res.get("url", "")})
+            elif action == "use_tab":
+                tid = str(step.get("target_id") or "").strip()
+                if tid:
+                    session.use_tab(tid)
+                results.append({"step": idx, "action": action, "ok": True, "target_id": session.active_target_id})
+            elif action == "sleep":
+                secs = max(0.0, min(5.0, float(step.get("seconds", 0.5))))
+                time.sleep(secs)
+                results.append({"step": idx, "action": action, "seconds": secs})
+        except Exception as exc:  # noqa: BLE001
+            if return_on_error:
+                return {
+                    "ok": False,
+                    "failed_step": idx,
+                    "failed_action": action,
+                    "steps_executed": len(results),
+                    "active_target_id": session.active_target_id,
+                    "results": results,
+                    "last_snapshot": last_snapshot,
+                    "error": str(exc),
+                }
+            raise
 
     return {
         "ok": True,
@@ -2008,29 +2247,45 @@ def execute_steps(
 
 
 def _notify_desktop(title: str, message: str) -> None:
-    if sys.platform != "darwin":
-        return
     try:
-        safe_title = title.replace('"', '\\"')
-        safe_msg = message.replace('"', '\\"')
-        subprocess.run(
-            ["osascript", "-e", f'display notification "{safe_msg}" with title "{safe_title}"'],
-            check=False,
-            capture_output=True,
-            timeout=2.0,
-        )
+        if sys.platform == "darwin":
+            # Pass title & message via argv so quotes/backslashes/newlines can never inject AppleScript.
+            script = "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run"
+            subprocess.run(
+                ["osascript", "-e", script, "--", str(title), str(message)],
+                check=False,
+                capture_output=True,
+                timeout=2.0,
+            )
+        elif sys.platform.startswith("linux") and shutil.which("notify-send"):
+            subprocess.run(
+                ["notify-send", str(title), str(message)],
+                check=False,
+                capture_output=True,
+                timeout=2.0,
+            )
     except Exception:  # noqa: BLE001
         pass
 
 
-# ---- Skill & CLI installer --------------------------------------------------
+# ---- Skill & MCP installer --------------------------------------------------
 
-AGENT_META: tuple[dict[str, str], ...] = (
-    {"id": "claude", "name": "Claude Code", "home_dir": ".claude"},
-    {"id": "codex", "name": "Codex CLI", "home_dir": ".codex"},
-    {"id": "antigravity", "name": "Antigravity", "home_dir": ".gemini"},
-    {"id": "cursor", "name": "Cursor", "home_dir": ".cursor"},
+AGENT_META: tuple[dict[str, Any], ...] = (
+    {"id": "claude", "name": "Claude Code", "home_dir": ".claude", "mcp_format": "json"},
+    {"id": "codex", "name": "Codex CLI", "home_dir": ".codex", "alt_home_dirs": (".agents",), "mcp_format": "toml"},
+    {"id": "antigravity", "name": "Antigravity", "home_dir": ".gemini", "mcp_format": "json"},
+    {"id": "cursor", "name": "Cursor", "home_dir": ".cursor", "mcp_format": "json"},
+    {"id": "windsurf", "name": "Windsurf", "home_dir": ".codeium/windsurf", "mcp_format": "json"},
+    {"id": "openclaw", "name": "OpenClaw", "home_dir": ".openclaw", "mcp_format": ""},
 )
+
+
+def _resolve_skill_source_dir() -> Path:
+    if (SKILL_SOURCE_DIR / "SKILL.md").is_file():
+        return SKILL_SOURCE_DIR
+    if (_PACKAGED_SKILL_DIR / "SKILL.md").is_file():
+        return _PACKAGED_SKILL_DIR
+    return SKILL_SOURCE_DIR
 
 
 def default_skill_targets(home: Path | None = None) -> dict[str, Path]:
@@ -2040,6 +2295,27 @@ def default_skill_targets(home: Path | None = None) -> dict[str, Path]:
         "codex": h / ".codex" / "skills" / "moltskin-browser",
         "antigravity": h / ".gemini" / "config" / "skills" / "moltskin-browser",
         "cursor": h / ".cursor" / "skills" / "moltskin-browser",
+        "windsurf": h / ".codeium" / "windsurf" / "skills" / "moltskin-browser",
+        "openclaw": h / ".openclaw" / "skills" / "moltskin-browser",
+    }
+
+
+def _extra_skill_targets(home: Path | None = None) -> dict[str, list[Path]]:
+    """Additional modern Agent Skills paths mirrored on install (e.g. Codex ~/.agents/skills)."""
+    h = home or Path.home()
+    return {
+        "codex": [h / ".agents" / "skills" / "moltskin-browser"],
+    }
+
+
+def default_mcp_config_paths(home: Path | None = None) -> dict[str, Path]:
+    h = home or Path.home()
+    return {
+        "claude": h / ".claude.json",
+        "codex": h / ".codex" / "config.toml",
+        "antigravity": h / ".gemini" / "antigravity" / "mcp_config.json",
+        "cursor": h / ".cursor" / "mcp.json",
+        "windsurf": h / ".codeium" / "windsurf" / "mcp_config.json",
     }
 
 
@@ -2048,29 +2324,121 @@ def _skill_bin_path(home: Path) -> Path:
     return home / ".local" / "bin" / name
 
 
+def _mcp_bin_path(home: Path) -> Path:
+    name = "moltskin-mcp.cmd" if sys.platform == "win32" else "moltskin-mcp"
+    return home / ".local" / "bin" / name
+
+
+def _write_cli_wrapper(bin_path: Path, module_name: str) -> None:
+    bin_path.parent.mkdir(parents=True, exist_ok=True)
+    py_exec = _find_python_executable()
+    py_home = os.environ.get("PYTHONHOME", "")
+    ld_lib = os.environ.get("LD_LIBRARY_PATH", "")
+    if sys.platform == "win32":
+        wrapper = (
+            "@echo off\r\n"
+            f'set "PYTHONPATH={ROOT};%PYTHONPATH%"\r\n'
+            f'"{py_exec}" -m {module_name} %*\r\n'
+        )
+        bin_path.write_text(wrapper, encoding="utf-8", newline="")
+    else:
+        lines = ["#!/usr/bin/env bash", "set -euo pipefail", f'export PYTHONPATH="{ROOT}:${{PYTHONPATH:-}}"']
+        if py_home:
+            lines.append(f'export PYTHONHOME="{py_home}"')
+        if ld_lib:
+            lines.append(f'export LD_LIBRARY_PATH="{ld_lib}:${{LD_LIBRARY_PATH:-}}"')
+        lines.append(f'exec "{py_exec}" -m {module_name} "$@"')
+        bin_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        bin_path.chmod(bin_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def _is_mcp_configured(agent_id: str, cfg_path: Path) -> bool:
+    if not cfg_path.is_file():
+        return False
+    try:
+        raw = cfg_path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    if agent_id == "codex":
+        return bool(re.search(r"^\s*\[mcp_servers\.moltskin\]\s*$", raw, re.MULTILINE))
+    try:
+        data = json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        return False
+    servers = data.get("mcpServers") if isinstance(data, dict) else None
+    return isinstance(servers, dict) and "moltskin" in servers
+
+
+def _build_mcp_server_entry(home: Path, *, toolset: str = "core", auto_start: bool = True) -> dict[str, Any]:
+    mcp_bin = _mcp_bin_path(home)
+    if not mcp_bin.exists():
+        _write_cli_wrapper(mcp_bin, "moltskin.services.core.mcp_server")
+    args = ["--toolset", "full" if toolset == "full" else "core"]
+    if auto_start:
+        args.append("--auto-start")
+    return {"command": str(mcp_bin), "args": args}
+
+
+def _mcp_command_preview(home: Path) -> str:
+    mcp_bin = _mcp_bin_path(home)
+    if mcp_bin.exists():
+        return f'claude mcp add moltskin -- "{mcp_bin}" --toolset core --auto-start'
+    py_exec = _find_python_executable()
+    mcp_script = ROOT / "moltskin" / "services" / "core" / "mcp_server.py"
+    return f'claude mcp add moltskin -- "{py_exec}" "{mcp_script}" --toolset core --auto-start'
+
+
 def detect_agent_skills(home: Path | None = None) -> dict[str, Any]:
     h = home or Path.home()
+    src_dir = _resolve_skill_source_dir()
+    src_skill = src_dir / "SKILL.md"
+    src_bytes = src_skill.read_bytes() if src_skill.is_file() else b""
     targets = default_skill_targets(h)
+    extras = _extra_skill_targets(h)
+    mcp_paths = default_mcp_config_paths(h)
     bin_path = _skill_bin_path(h)
+    mcp_bin = _mcp_bin_path(h)
     agents: list[dict[str, Any]] = []
     for meta in AGENT_META:
         aid = meta["id"]
         dest = targets[aid]
-        detected = (h / meta["home_dir"]).exists()
-        installed = (dest / "SKILL.md").exists()
+        extra_list = extras.get(aid, [])
+        detected = (h / meta["home_dir"]).exists() or any((h / d).exists() for d in meta.get("alt_home_dirs", ()))
+        symlink_broken = dest.is_symlink() and not dest.exists()
+        dest_skill = dest / "SKILL.md"
+        installed = dest_skill.is_file()
+        outdated = False
+        if installed and src_bytes and not dest.is_symlink():
+            try:
+                outdated = dest_skill.read_bytes() != src_bytes
+            except OSError:
+                outdated = False
+        mcp_cfg = mcp_paths.get(aid)
+        mcp_supported = bool(meta.get("mcp_format")) and mcp_cfg is not None
+        mcp_installed = _is_mcp_configured(aid, mcp_cfg) if (mcp_supported and mcp_cfg is not None) else False
         agents.append(
             {
                 "id": aid,
                 "name": meta["name"],
                 "detected": detected,
                 "installed": installed,
+                "skill_outdated": outdated,
+                "symlink_broken": symlink_broken,
                 "skill_path": str(dest),
+                "extra_skill_paths": [str(p) for p in extra_list],
+                "mcp_supported": mcp_supported,
+                "mcp_installed": mcp_installed,
+                "mcp_config_path": str(mcp_cfg) if mcp_cfg is not None else "",
             }
         )
     return {
-        "skill_source": str(SKILL_SOURCE_DIR),
+        "skill_source": str(src_dir),
         "bin_path": str(bin_path),
         "bin_installed": bin_path.exists(),
+        "bin_in_path": bool(shutil.which("moltskin-browser")),
+        "mcp_bin_path": str(mcp_bin),
+        "mcp_bin_installed": mcp_bin.exists(),
+        "mcp_command": _mcp_command_preview(h),
         "agents": agents,
     }
 
@@ -2083,75 +2451,173 @@ def _find_python_executable() -> str:
     return sys.executable
 
 
+def _link_or_copy_skill(src_dir: Path, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.is_symlink() or dest.exists():
+        if dest.is_symlink():
+            dest.unlink()
+        elif dest.is_dir():
+            shutil.copytree(src_dir, dest, dirs_exist_ok=True)
+            return
+        else:
+            dest.unlink()
+    if sys.platform == "win32":
+        shutil.copytree(src_dir, dest, dirs_exist_ok=True)
+    else:
+        try:
+            dest.symlink_to(src_dir)
+        except OSError:
+            shutil.copytree(src_dir, dest, dirs_exist_ok=True)
+
+
 def install_skills(
     *,
     targets: list[str] | None = None,
     home: Path | None = None,
     install_bin: bool = True,
 ) -> dict[str, Any]:
-    if not (SKILL_SOURCE_DIR / "SKILL.md").exists():
-        raise FileNotFoundError(f"Skill source not found: {SKILL_SOURCE_DIR / 'SKILL.md'}")
+    src_dir = _resolve_skill_source_dir()
+    if not (src_dir / "SKILL.md").exists():
+        raise FileNotFoundError(f"Skill source not found: {src_dir / 'SKILL.md'}")
 
     all_targets = default_skill_targets(home)
+    extras = _extra_skill_targets(home)
     h = home or Path.home()
+    meta_by_id = {m["id"]: m for m in AGENT_META}
     if targets:
         selected = {k: all_targets[k] for k in targets if k in all_targets}
     else:
-        # Always install for claude, codex, antigravity; include cursor if ~/.cursor exists
+        # Always install for claude, codex, antigravity; include others when their home config dir exists.
         selected = {
             k: v
             for k, v in all_targets.items()
-            if k in ("claude", "codex", "antigravity") or (h / f".{k}").exists()
+            if k in ("claude", "codex", "antigravity")
+            or (h / meta_by_id[k]["home_dir"]).exists()
+            or any((h / d).exists() for d in meta_by_id[k].get("alt_home_dirs", ()))
         }
 
     installed: dict[str, str] = {}
     for name, dest in selected.items():
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        if dest.is_symlink() or dest.exists():
-            if dest.is_symlink():
-                dest.unlink()
-            elif dest.is_dir():
-                # Keep user's custom directory intact if non-symlink; refresh bundled skill files inside.
-                shutil.copytree(SKILL_SOURCE_DIR, dest, dirs_exist_ok=True)
-                installed[name] = str(dest)
-                continue
-            else:
-                dest.unlink()
-        if sys.platform == "win32":
-            # Creating symlinks on Windows needs Developer Mode / elevation; copy the skill directory instead.
-            shutil.copytree(SKILL_SOURCE_DIR, dest, dirs_exist_ok=True)
-        else:
-            try:
-                dest.symlink_to(SKILL_SOURCE_DIR)
-            except OSError:
-                shutil.copytree(SKILL_SOURCE_DIR, dest, dirs_exist_ok=True)
+        _link_or_copy_skill(src_dir, dest)
         installed[name] = str(dest)
+        for extra_dest in extras.get(name, []):
+            _link_or_copy_skill(src_dir, extra_dest)
 
     bin_path_str = ""
+    mcp_bin_str = ""
     if install_bin:
-        bin_dir = h / ".local" / "bin"
-        bin_dir.mkdir(parents=True, exist_ok=True)
         bin_path = _skill_bin_path(h)
-        py_exec = _find_python_executable()
-        if sys.platform == "win32":
-            wrapper = (
-                "@echo off\r\n"
-                f'set "PYTHONPATH={ROOT};%PYTHONPATH%"\r\n'
-                f'"{py_exec}" -m moltskin.browser_cli %*\r\n'
-            )
-            bin_path.write_text(wrapper, encoding="utf-8", newline="")
-        else:
-            wrapper = (
-                "#!/usr/bin/env bash\n"
-                "set -euo pipefail\n"
-                f'export PYTHONPATH="{ROOT}:${{PYTHONPATH:-}}"\n'
-                f'exec "{py_exec}" -m moltskin.browser_cli "$@"\n'
-            )
-            bin_path.write_text(wrapper, encoding="utf-8")
-            bin_path.chmod(bin_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        _write_cli_wrapper(bin_path, "moltskin.browser_cli")
         bin_path_str = str(bin_path)
+        mcp_bin = _mcp_bin_path(h)
+        _write_cli_wrapper(mcp_bin, "moltskin.services.core.mcp_server")
+        mcp_bin_str = str(mcp_bin)
 
-    return {"skill_source": str(SKILL_SOURCE_DIR), "installed": installed, "bin": bin_path_str}
+    return {
+        "skill_source": str(src_dir),
+        "installed": installed,
+        "bin": bin_path_str,
+        "mcp_bin": mcp_bin_str,
+    }
+
+
+def install_mcp_configs(
+    *,
+    targets: list[str] | None = None,
+    home: Path | None = None,
+    toolset: str = "core",
+    auto_start: bool = True,
+) -> dict[str, Any]:
+    """Safely register Moltskin MCP server into Antigravity, Codex, Claude Code, Cursor & Windsurf configs."""
+    h = home or Path.home()
+    mcp_paths = default_mcp_config_paths(h)
+    meta_by_id = {m["id"]: m for m in AGENT_META}
+    if targets:
+        selected = {k: mcp_paths[k] for k in targets if k in mcp_paths}
+    else:
+        selected = {
+            k: v
+            for k, v in mcp_paths.items()
+            if (h / meta_by_id[k]["home_dir"]).exists()
+            or any((h / d).exists() for d in meta_by_id[k].get("alt_home_dirs", ()))
+            or k in ("claude", "codex", "antigravity")
+        }
+
+    entry = _build_mcp_server_entry(h, toolset=toolset, auto_start=auto_start)
+    configured: dict[str, str] = {}
+    for aid, cfg_path in selected.items():
+        cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        if aid == "codex":
+            existing = cfg_path.read_text(encoding="utf-8") if cfg_path.is_file() else ""
+            args_toml = ", ".join(json.dumps(a) for a in entry["args"])
+            block = (
+                "[mcp_servers.moltskin]\n"
+                f"command = {json.dumps(entry['command'])}\n"
+                f"args = [{args_toml}]\n"
+            )
+            section_re = re.compile(r"(?ms)^\[mcp_servers\.moltskin\]\s*\n.*?(?=^\[|\Z)")
+            if section_re.search(existing):
+                updated = section_re.sub(block + "\n", existing, count=1)
+            else:
+                updated = existing.rstrip() + ("\n\n" if existing.strip() else "") + block
+            cfg_path.write_text(updated, encoding="utf-8")
+        else:
+            data: dict[str, Any] = {}
+            if cfg_path.is_file():
+                raw = cfg_path.read_text(encoding="utf-8").strip()
+                if raw:
+                    parsed = json.loads(raw)
+                    if isinstance(parsed, dict):
+                        data = parsed
+            servers = data.get("mcpServers")
+            if not isinstance(servers, dict):
+                servers = {}
+                data["mcpServers"] = servers
+            servers["moltskin"] = dict(entry)
+            cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        configured[aid] = str(cfg_path)
+    return {"configured": configured, "entry": entry}
+
+
+def uninstall_skills(
+    *,
+    targets: list[str] | None = None,
+    home: Path | None = None,
+    remove_mcp: bool = False,
+) -> dict[str, Any]:
+    h = home or Path.home()
+    all_targets = default_skill_targets(h)
+    extras = _extra_skill_targets(h)
+    mcp_paths = default_mcp_config_paths(h)
+    names = [t for t in (targets or list(all_targets.keys())) if t in all_targets]
+    removed: list[str] = []
+    removed_mcp: list[str] = []
+    for name in names:
+        for dest in [all_targets[name], *extras.get(name, [])]:
+            if dest.is_symlink():
+                dest.unlink(missing_ok=True)
+                removed.append(str(dest))
+            elif dest.is_dir():
+                shutil.rmtree(dest, ignore_errors=True)
+                removed.append(str(dest))
+        if remove_mcp and name in mcp_paths and mcp_paths[name].is_file():
+            cfg_path = mcp_paths[name]
+            try:
+                if name == "codex":
+                    raw = cfg_path.read_text(encoding="utf-8")
+                    updated = re.sub(r"(?ms)^\[mcp_servers\.moltskin\]\s*\n.*?(?=^\[|\Z)", "", raw)
+                    if updated != raw:
+                        cfg_path.write_text(updated.rstrip() + "\n", encoding="utf-8")
+                        removed_mcp.append(str(cfg_path))
+                else:
+                    data = json.loads(cfg_path.read_text(encoding="utf-8"))
+                    if isinstance(data, dict) and isinstance(data.get("mcpServers"), dict) and "moltskin" in data["mcpServers"]:
+                        del data["mcpServers"]["moltskin"]
+                        cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                        removed_mcp.append(str(cfg_path))
+            except Exception:  # noqa: BLE001
+                pass
+    return {"removed": removed, "removed_mcp": removed_mcp}
 
 
 # ---- CLI entrypoint ---------------------------------------------------------
@@ -2176,7 +2642,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
             pass
         default_browser_info = None
         try:
-            db_state = client.get_default_browser()
+            db_state = client.get_default_browser(create_if_missing=False)
             db_prof = db_state.get("profile") if isinstance(db_state, dict) else None
             if isinstance(db_prof, dict):
                 default_browser_info = {
@@ -2209,7 +2675,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
 
 def _cmd_profiles(args: argparse.Namespace) -> int:
     with MoltskinClient(base_url=args.base_url, token=args.token) as client:
-        profiles = client.list_profiles()
+        profiles = client.list_profiles(include_personal=True)
         items = [
             {
                 "id": p.get("id", ""),
@@ -2255,8 +2721,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
     input_mode = _resolve_cli_input_mode(args)
     agent_src = detect_caller_agent(getattr(args, "agent", None)) or "cli"
+    session_key = str(getattr(args, "session", "") or os.environ.get("MOLTSKIN_SESSION_ID", "") or agent_src).strip()
     with MoltskinClient(base_url=args.base_url, token=args.token, agent_source=agent_src) as client:
-        session = MoltskinBrowserSession(client, input_mode=input_mode, persist_refs=True)
+        session = MoltskinBrowserSession(client, input_mode=input_mode, persist_refs=True, session_key=session_key)
         if args.profile:
             session.use_profile(
                 args.profile,
@@ -2585,6 +3052,22 @@ def _cmd_social(args: argparse.Namespace) -> int:
 def _cmd_install_skills(args: argparse.Namespace) -> int:
     targets = [t.strip().lower() for t in args.targets.split(",") if t.strip()] if args.targets else None
     result = install_skills(targets=targets, install_bin=not args.no_bin)
+    if getattr(args, "with_mcp", False):
+        result["mcp"] = install_mcp_configs(
+            targets=targets,
+            toolset=str(getattr(args, "toolset", "core") or "core"),
+        )
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_install_mcp(args: argparse.Namespace) -> int:
+    targets = [t.strip().lower() for t in args.targets.split(",") if t.strip()] if args.targets else None
+    result = install_mcp_configs(
+        targets=targets,
+        toolset=str(getattr(args, "toolset", "core") or "core"),
+        auto_start=not getattr(args, "no_auto_start", False),
+    )
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 
@@ -2592,11 +3075,12 @@ def _cmd_install_skills(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="moltskin-browser",
-        description="Code-driven batch browser CLI for Claude Code, Codex, Antigravity & Cursor.",
+        description="Code-driven batch browser CLI for Claude Code, Codex, Antigravity, Cursor & Windsurf.",
     )
     parser.add_argument("--base-url", default=None, help="Override Moltskin Core API URL")
-    parser.add_argument("--token", default=None, help="Override Moltskin API token")
-    parser.add_argument("--agent", default=None, help="Override caller agent badge (antigravity|claude|codex|cursor|cli)")
+    parser.add_argument("--token", default=None, help="Override Moltskin API token (prefer MOLTSKIN_TOKEN env var)")
+    parser.add_argument("--agent", default=None, help="Override caller agent badge (antigravity|claude|codex|cursor|windsurf|openclaw|cli)")
+    parser.add_argument("--session", default="", help="Session ID to isolate active-tab state across concurrent agents")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_status = sub.add_parser("status", help="Check Moltskin daemon, default browser, kernels and running profiles")
@@ -2619,7 +3103,7 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--profile", "-p", default="", help="Profile name or ID to select/launch before running")
     p_run.add_argument("--no-create", action="store_true", help="Fail if --profile does not already exist in the control panel")
     p_run.add_argument("--os", dest="os_family", default="auto", choices=("auto", "macos", "windows", "linux"), help="OS fingerprint preset when auto-creating a profile")
-    p_run.add_argument("--kernel", default="", help="Chromium kernel version when auto-creating a profile (e.g. 159.0.8154.59)")
+    p_run.add_argument("--kernel", default="", help="Chromium kernel version when auto-creating a profile (e.g. 159.0.8154.113)")
     p_run.add_argument("--proxy", default="", help="Proxy URI or pool ID (px_...) when auto-creating a profile")
     p_run.add_argument(
         "--mode",
@@ -2821,15 +3305,32 @@ def main(argv: list[str] | None = None) -> int:
     p_s_resume = social_sub.add_parser("resume", help="Resume emergency-paused Social Calendar tasks")
     p_s_resume.set_defaults(func=_cmd_social)
 
-    p_inst = sub.add_parser("install-skills", help="Install moltskin-browser skill for Claude Code, Codex, Antigravity & Cursor")
-    p_inst.add_argument("--targets", default="", help="Comma-separated subset: claude,codex,antigravity,cursor")
+    p_inst = sub.add_parser("install-skills", help="Install moltskin-browser skill for Claude Code, Codex, Antigravity, Cursor, Windsurf & OpenClaw")
+    p_inst.add_argument("--targets", default="", help="Comma-separated subset: claude,codex,antigravity,cursor,windsurf,openclaw")
     p_inst.add_argument("--no-bin", action="store_true", help="Skip installing ~/.local/bin/moltskin-browser wrapper")
+    p_inst.add_argument("--with-mcp", action="store_true", help="Also configure Moltskin MCP server for selected agents")
+    p_inst.add_argument("--toolset", default="core", choices=("core", "full"), help="MCP toolset when --with-mcp is set (default: core)")
     p_inst.set_defaults(func=_cmd_install_skills)
+
+    p_mcp_inst = sub.add_parser("install-mcp", help="Configure Moltskin MCP server for Antigravity, Codex, Claude Code, Cursor & Windsurf")
+    p_mcp_inst.add_argument("--targets", default="", help="Comma-separated subset: claude,codex,antigravity,cursor,windsurf")
+    p_mcp_inst.add_argument("--toolset", default="core", choices=("core", "full"), help="Expose lean 'core' (~32 tools) or 'full'")
+    p_mcp_inst.add_argument("--no-auto-start", action="store_true", help="Do not pass --auto-start to MCP server")
+    p_mcp_inst.set_defaults(func=_cmd_install_mcp)
 
     args = parser.parse_args(argv)
     try:
         return int(args.func(args))
-    except (BrowserCLIError, MoltskinError, ValueError) as exc:
+    except httpx.ConnectError as exc:
+        print(
+            f"ERROR: DAEMON_OFFLINE: Cannot connect to Moltskin daemon ({exc}). Start Moltskin Desktop or run `moltskin serve`.",
+            file=sys.stderr,
+        )
+        return 4
+    except httpx.TimeoutException as exc:
+        print(f"ERROR: REQUEST_TIMEOUT: {exc}", file=sys.stderr)
+        return 3
+    except (BrowserCLIError, MoltskinError, ValueError, FileNotFoundError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 

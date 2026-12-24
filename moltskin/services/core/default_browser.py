@@ -219,6 +219,10 @@ def launch_default_browser(
     actor: str = "default-browser",
 ) -> dict[str, Any]:
     """Ensure the Default Main Browser is running, optionally focus it and open ``url``."""
+    clean_url = str(url or "").strip()
+    if clean_url and not clean_url.lower().startswith(("http://", "https://")):
+        raise ValueError("网址须以 http:// 或 https:// 开头")
+
     launcher.reap_stale()
     prof = ensure_default_browser(create_if_missing=True)
     assert prof is not None
@@ -227,7 +231,24 @@ def launch_default_browser(
     session: dict[str, Any] = {}
 
     if not was_running:
-        session = launcher.launch(pid, actor=actor, background=not focus)
+        try:
+            session = launcher.launch(pid, actor=actor, background=not focus)
+        except launcher.LaunchError as exc:
+            if exc.code != "PROFILE_LOCKED":
+                raise
+            import time as _t
+
+            deadline = _t.monotonic() + 12.0
+            joined = False
+            while _t.monotonic() < deadline:
+                _t.sleep(0.25)
+                row_check = profile_helpers.serialize_profile(profile_helpers.get_profile_row(pid))
+                if str(row_check.get("status") or "") == "running":
+                    was_running = True
+                    joined = True
+                    break
+            if not joined:
+                raise
     elif focus:
         try:
             row = profile_helpers.get_profile_row(pid)
@@ -236,15 +257,28 @@ def launch_default_browser(
         except Exception:  # noqa: BLE001 - best-effort OS focus
             pass
 
-    clean_url = str(url or "").strip()
     opened_tab: dict[str, Any] | None = None
     if clean_url:
-        if not clean_url.startswith(("http://", "https://")):
-            raise ValueError("网址须以 http:// 或 https:// 开头")
         row = profile_helpers.get_profile_row(pid)
         profile_dir = config.stored_profile_directory(pid, row["user_data_dir"])
         try:
-            opened_tab = cdp.new_page(profile_dir, clean_url)
+            if not was_running:
+                # On cold launch, reuse the initial blank tab instead of leaving an orphan about:blank tab.
+                pages = cdp.list_pages(profile_dir)
+                blank_tid = next(
+                    (
+                        str(p.get("target_id") or "")
+                        for p in pages
+                        if str(p.get("url") or "") in ("about:blank", "chrome://newtab/", "")
+                    ),
+                    "",
+                )
+                if blank_tid:
+                    opened_tab = cdp.navigate(profile_dir, clean_url, target_id=blank_tid, wait_until="none")
+                else:
+                    opened_tab = cdp.new_page(profile_dir, clean_url)
+            else:
+                opened_tab = cdp.new_page(profile_dir, clean_url)
         except Exception:  # noqa: BLE001
             opened_tab = None
 

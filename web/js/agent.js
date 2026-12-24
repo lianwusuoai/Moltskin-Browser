@@ -251,8 +251,11 @@ async function consumeAgentSSE(path, payload, botContainer) {
         if (sub && (!sub.textContent || sub.textContent === "执行中…")) sub.textContent = "已中断";
       }
     }
-    setAgentStreaming(false);
-    clearAllAiActing(aborted ? 0 : 650);
+    if (agentState.abortCtrl === ctrl) {
+      agentState.abortCtrl = null;
+      setAgentStreaming(false);
+      clearAllAiActing(aborted ? 0 : 650);
+    }
     scrollAgentBottom();
   }
 }
@@ -296,6 +299,13 @@ async function sendAgentPrompt(customText) {
     renderPinnedWindowChips();
   }
   agentState.awaitingConfirmPids.clear();
+  // Supersede any unresolved confirmation cards so stale Cmd/Ctrl+Enter listeners never fire.
+  document.querySelectorAll("#agentTimeline .agent-confirm-card").forEach((c) => {
+    if (!c.dataset.resolved) {
+      c.dataset.superseded = "1";
+      c.querySelectorAll("button, input, textarea").forEach((el) => { el.disabled = true; });
+    }
+  });
   $("agentWelcome").hidden = true;
 
   const timeline = $("agentTimeline");
@@ -433,8 +443,9 @@ $("agentMediaInput")?.addEventListener("change", (e) => {
 $("agentSendBtn").onclick = () => sendAgentPrompt();
 $("agentInput").addEventListener("input", (e) => {
   syncAgentComposerInputState();
-  if (e.target.value.endsWith("@")) {
-    openPinWindowPopover($("agentPinAddBtn"));
+  // Trigger window picker only for standalone `@` (start of input or after whitespace), not emails like foo@bar.com.
+  if (/(?:^|\s)@$/.test(e.target.value)) {
+    openPinWindowPopover($("agentPinAddBtn"), { stripTrailingAt: true });
   }
 });
 $("agentInput").addEventListener("keydown", (e) => {

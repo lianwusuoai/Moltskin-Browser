@@ -886,7 +886,7 @@ def autofill_email_otp_for_profile(
             if attempt == 2:
                 try:
                     mail_tid = _pick_or_open_webmail_tab(email_dir, email_prof)
-                    cdp.reload_page(email_dir, target_id=mail_tid, wait_until="domcontentloaded", timeout=10.0)
+                    cdp.navigate_history(email_dir, "reload", target_id=mail_tid, timeout=10.0)
                 except Exception:  # noqa: BLE001
                     pass
             time.sleep(2.4)

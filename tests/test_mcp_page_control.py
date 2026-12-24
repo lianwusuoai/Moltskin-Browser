@@ -22,10 +22,11 @@ from moltskin.services.core import cdp, humanize, mcp_server
 def test_mcp_exposes_complete_agent_toolset():
     tools = mcp_server.mcp._tool_manager.list_tools()
     tool_names = {tool.name for tool in tools}
-    assert len(tool_names) == 64
+    assert len(tool_names) == 71
     expected = {
         # Profile lifecycle & state
         "get_default_browser",
+        "get_cdp_endpoint",
         "list_profiles",
         "get_profile",
         "create_profile",
@@ -50,18 +51,24 @@ def test_mcp_exposes_complete_agent_toolset():
         # Stealth & behavioral-biometrics page automation
         "list_pages",
         "new_page",
+        "activate_page",
+        "open_or_reuse_tab",
         "close_page",
         "navigate_page",
         "navigate_history",
         "wait_for_page",
         "snapshot_page",
+        "run_browser_steps",
         "move_mouse",
         "click_page",
+        "handle_dialog",
         "hover_page",
         "drag_page",
         "scroll_page",
         "fill_page",
         "press_key",
+        "capture_network_json",
+        "download_click",
         "evaluate_page",
         "screenshot_page",
         # Social media 2FA, biometric autofill, Synchronizer, Bookmarks & Cookie Robot
@@ -634,8 +641,13 @@ def test_stealth_page_control_defeats_cdp_traps_and_drives_biometric_ui(data_dir
                 assert scrolled["scroll_y"] > 0
                 mcp_server.scroll_page(pid, delta_y=-480, input_mode="human", speed=2.0)
 
-                # 4. Snapshot redacts password input
-                snap = mcp_server.snapshot_page(pid)
+                # 4. Snapshot redacts password input (both compact default and full format)
+                snap_compact = mcp_server.snapshot_page(pid)
+                assert snap_compact["_untrusted_web_content"] is True
+                assert "top_secret_123" not in snap_compact["digest"]
+                assert "***" in snap_compact["digest"]
+
+                snap = mcp_server.snapshot_page(pid, format="full")
                 selectors = {el["selector"]: el for el in snap["elements"]}
                 assert selectors["#secretPwd"]["value"] == "***"
 

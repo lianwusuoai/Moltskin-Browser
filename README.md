@@ -44,7 +44,7 @@
 | **300+ OS Factory Fonts + Per-Window Variation** | Blocks host user-font leaks without collapsing into tiny ~50-font buckets (`macOS 300+129`, `Windows 92+210`, `Linux 34+21`) — BrowserScan reports `313–331` natural macOS fonts with unique per-profile hashes. |
 | **28,927 Coherent Hardware Pool (`0` Collisions)** | `23,417` macOS Apple Silicon signatures (`1,863` pure hardware tuples across `M1`–`M5 Max`) + `5,510` Windows x64 (`14` Intel/NVIDIA/AMD GPUs) using market-share weights & **two-tier sampling without replacement** (`0` full & `0` pure-tuple collisions across 567 macOS & 1,000 Windows profiles). |
 | **Isolation-By-Default & 2,000-Row Migration** | New profiles default to same-OS coherent random hardware + restricted local fonts + audio noise (Personal Browser remains 100% native); unified across Single Create, Batch Create, and Table Import (Excel / CSV / JSON / AdsPower / BitBrowser) with `external_id` idempotent retries. |
-| **Dual-Mode AI Control (`auto` · `fast` / `human`)** | `119–152 ms` fast form pipeline on normal pages, automatic Fitts/Bézier biometric telemetry on social & high-risk sites; multimodal Side Agent (chat images + live `screenshot_page` vision), native zero-`Runtime.enable` MCP (`64` tools), `moltskin-browser` CLI, and 3-line Playwright / `browser-use` CDP drop-in. |
+| **Dual-Mode AI Control (`auto` · `fast` / `human`)** | `119–152 ms` fast form pipeline on normal pages, automatic Fitts/Bézier biometric telemetry on social & high-risk sites; multimodal Side Agent (chat images + live `screenshot_page` vision), native zero-`Runtime.enable` MCP (`71` tools, `--toolset core|full`), `moltskin-browser` CLI, and 3-line Playwright / `browser-use` CDP drop-in. |
 | **Local-First Security & Open-Core Plugins** | Fail-closed macOS Keychain / Windows DPAPI master keys, `cryptography 50.x`, twice-weekly automated Chromium upstream watch, `122–249 ms` non-blocking startup, native macOS instant quit (`105–206 ms`), and toggleable Open-Core workbench plugins. |
 
 ### What's New in `v1.0.18`
@@ -62,7 +62,7 @@
 | **Auditable Source & 100% Local Data** | Full MIT source + local SQLite WAL & OS Keychain/DPAPI | Proprietary binaries; cloud-first sync & telemetry | Open-source automation, no profile vault/proxy suite |
 | **Kernel-Level Anti-Detect Patching** | 10 orthogonal C++ patches on Chromium `159.0.8154.113` (`39/39` probes) | Closed kernel forks or JS overrides (unverifiable) | Stock Chrome (`webdriver`, `Runtime.enable`, font/WebGL leaks) |
 | **Hardware Pool & Font Differentiation** | `28,927` dual-OS coherent pool (`1,863` pure macOS tuples) + `300+` seeded fonts | Varies by vendor; often opaque or repetitive presets | Single host machine fingerprint across all tabs |
-| **AI Agent & MCP Control** | Built-in `64`-tool MCP, `moltskin-browser` CLI & `auto` fast/human engine | Limited REST/RPA; no native zero-`Runtime.enable` MCP | Requires custom stealth plugins & manual humanization |
+| **AI Agent & MCP Control** | Built-in `71`-tool MCP, `moltskin-browser` CLI & `auto` fast/human engine | Limited REST/RPA; no native zero-`Runtime.enable` MCP | Requires custom stealth plugins & manual humanization |
 | **Licensing & Cost** | **Free & MIT Open-Source** (unlimited local profiles) | Per-profile / per-seat monthly SaaS subscription | Free automation library |
 
 </details>
@@ -177,7 +177,7 @@ Drive isolated Moltskin windows from **Google Antigravity**, **Claude Code**, **
   ```
 
 <details>
-<summary><strong>Codex / Cursor / Claude Desktop MCP Config &amp; Built-In MCP Tools (64)</strong></summary>
+<summary><strong>Codex / Cursor / Claude Desktop MCP Config &amp; Built-In MCP Tools (71)</strong></summary>
 
 ```toml
 # OpenAI Codex (~/.codex/config.toml)
@@ -192,10 +192,10 @@ command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 
 | Domain | Tools |
 | :--- | :--- |
-| **Profiles & Fingerprints (13)** | `list_profiles`, `get_profile`, `create_profile`, `update_profile`, `trash_profile`, `batch_profiles`, `launch_profile`, `stop_profile`, `profile_status`, `verify_profile`, `run_self_test`, `reset_fingerprint`, `engine_info` |
+| **Profiles & Fingerprints (14)** | `list_profiles`, `get_profile`, `create_profile`, `update_profile`, `trash_profile`, `batch_profiles`, `launch_profile`, `stop_profile`, `profile_status`, `verify_profile`, `run_self_test`, `reset_fingerprint`, `engine_info`, `get_cdp_endpoint` |
 | **Proxy & GeoIP (8)** | `parse_proxy_text`, `test_proxy`, `get_direct_ip`, `assign_profile_proxy`, `align_profile_proxy`, `list_proxies`, `create_proxy`, `check_proxy` |
-| **Page Control via CDP (16)** | `list_pages`, `new_page`, `close_page`, `navigate_page`, `navigate_history`, `wait_for_page`, `snapshot_page`, `move_mouse`, `click_page`, `hover_page`, `drag_page`, `scroll_page`, `fill_page`, `press_key`, `evaluate_page`, `screenshot_page` |
-| **Credentials, Sync & Bookmarks (7)** | `get_profile_totp`, `autofill_profile_login`, `paste_as_human`, `arrange_windows`, `broadcast_windows`, `warmup_profile`, `manage_bookmarks` |
+| **Page Control via CDP (24)** | `list_pages`, `new_page`, `open_or_reuse_tab`, `activate_page`, `close_page`, `navigate_page`, `navigate_history`, `wait_for_page`, `snapshot_page`, `run_browser_steps`, `move_mouse`, `click_page`, `hover_page`, `drag_page`, `scroll_page`, `fill_page`, `press_key`, `handle_dialog`, `upload_file_to_page`, `download_click`, `capture_network_json`, `evaluate_page`, `screenshot_page`, `default_browser_status` |
+| **Credentials, Social, Sync & Bookmarks (12)** | `get_profile_totp`, `autofill_profile_login`, `paste_as_human`, `arrange_windows`, `broadcast_windows`, `warmup_profile`, `manage_bookmarks`, `stage_social_media`, `schedule_social_post`, `batch_schedule_social_posts`, `list_social_calendar`, `run_social_calendar_task` |
 | **State, Extensions & Schedules (13)** | `get_cookies`, `set_cookies`, `copy_cookies`, `sync_profile_state`, `list_extensions`, `set_profile_extensions`, `list_schedules`, `create_schedule`, `run_schedule`, `list_groups`, `create_group`, `list_tags`, `stats` |
 
 </details>

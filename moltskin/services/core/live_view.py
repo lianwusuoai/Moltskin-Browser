@@ -443,6 +443,10 @@ class LiveViewportRelay:
                     msg = self._ws.recv_json()
                 except socket.timeout:
                     continue
+                except cdp.CDPError as exc:
+                    if exc.code == "CDP_TIMEOUT":
+                        continue
+                    raise
                 if "id" in msg:
                     with self._reply_cond:
                         self._pending_replies[int(msg["id"])] = msg

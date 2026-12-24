@@ -44,7 +44,7 @@
 | **300+ 系统出厂字体 + 每窗独立差异化** | 彻底告别“极简 50 字体异常”与“用户私装字体泄漏”（`macOS 300+129`、`Windows 92+210`、`Linux 34+21`）——BrowserScan 实测 `313–331` 个真实系统字体，每窗字体哈希互不雷同。 |
 | **28,927 套双系统硬件池（无放回零撞车）** | `23,417` 套 macOS Apple Silicon 签名（`1,863` 个纯硬件元组，覆盖 `M1`–`M5 Max`）+ `5,510` 套 Windows x64（`14` 款 Intel/NVIDIA/AMD 显卡），按真实市占权重**两级无放回抽取**（567 个 macOS 完整签名与纯硬件元组均 `0` 撞车）。 |
 | **新建默认隔离 + 2,000 行幂等迁移** | 新建环境默认开启同系统随机硬件 + 字体受限 + 音频微噪声（个人浏览器仍 100% 原生）；单窗新建、批量创建与表格导入（Excel / CSV / JSON / AdsPower / BitBrowser）统一生效，支持 `external_id` 幂等续传。 |
-| **快慢双模 AI 操控（`auto` · `fast` / `human`）** | 普通网页与表单自动 `fast` 极速（`119–152 ms`），社媒与高风控页自动切 `human` 费茨/贝塞尔轨迹；右侧 AI 支持上传图片与 `screenshot_page` 实时画面多模态看图，内置零 `Runtime.enable` MCP（`64` 工具）、`moltskin-browser` CLI，及 3 行直连 Playwright / `browser-use`。 |
+| **快慢双模 AI 操控（`auto` · `fast` / `human`）** | 普通网页与表单自动 `fast` 极速（`119–152 ms`），社媒与高风控页自动切 `human` 费茨/贝塞尔轨迹；右侧 AI 支持上传图片与 `screenshot_page` 实时画面多模态看图，内置零 `Runtime.enable` MCP（`71` 工具，支持 `--toolset core|full`）、`moltskin-browser` CLI，及 3 行直连 Playwright / `browser-use`。 |
 | **本地优先安全与自动化上游巡检** | macOS Keychain / Windows DPAPI 主密钥 Fail-Closed 保护、`cryptography 50.x`、每周两次 Chromium 上游版本自动巡检、`122–249 ms` 非阻塞启动、macOS 原生秒退（`105–206 ms`），以及可热开关的 Open-Core 工作台插件。 |
 
 ### `v1.0.18` 更新亮点
@@ -62,7 +62,7 @@
 | **源码可审计与本地隐私** | 全量 MIT 源码 + 本地 SQLite WAL + 系统 Keychain/DPAPI | 闭源客户端；多依赖云端账号与同步服务 | 自动化库开源，缺少多环境隔离/凭证库/代理池 |
 | **内核级防关联能力** | Chromium `159.0.8154.113` 10 组正交 C++ 补丁（`39/39` 项探针可自验） | 闭源魔改内核或 JS 注入（外部无法审计） | 原生 Chrome（存在 `webdriver`、`Runtime.enable`、字体/WebGL 暴露） |
 | **硬件池多样性与字体差异** | `28,927` 套双系统自洽硬件池（`1,863` 纯 macOS 元组）+ `300+` 出厂字体差异化 | 随厂商而异，常见预设重复或字体集偏少 | 多标签共用同一宿主机真实硬件与字体指纹 |
-| **AI Agent 与 MCP 原生集成** | 内置 `64` 个 MCP 工具、`moltskin-browser` CLI 与 `auto` 快慢双模 | 以传统 RPA / REST 为主，缺少零 `Runtime.enable` MCP 底座 | 需自行拼装隐身插件与拟人输入算法 |
+| **AI Agent 与 MCP 原生集成** | 内置 `71` 个 MCP 工具、`moltskin-browser` CLI 与 `auto` 快慢双模 | 以传统 RPA / REST 为主，缺少零 `Runtime.enable` MCP 底座 | 需自行拼装隐身插件与拟人输入算法 |
 | **授权与使用成本** | **永久免费 · MIT 开源**（本地不限窗口数量） | 按环境数 / 坐席数按月订阅付费 | 免费自动化库 |
 
 </details>
@@ -177,7 +177,7 @@ macOS 同宿主画像在 Chromium `159.0.8154.59` 下的公开检测站实测（
   ```
 
 <details>
-<summary><strong>展开查看 Codex / Cursor / Claude Desktop 配置与 64 个内置 MCP 工具</strong></summary>
+<summary><strong>展开查看 Codex / Cursor / Claude Desktop 配置与 71 个内置 MCP 工具</strong></summary>
 
 ```toml
 # OpenAI Codex CLI（~/.codex/config.toml）
@@ -192,10 +192,10 @@ command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 
 | 能力域 | 工具列表 |
 | :--- | :--- |
-| **环境与指纹生命周期（13）** | `list_profiles`、`get_profile`、`create_profile`、`update_profile`、`trash_profile`、`batch_profiles`、`launch_profile`、`stop_profile`、`profile_status`、`verify_profile`、`run_self_test`、`reset_fingerprint`、`engine_info` |
+| **环境与指纹生命周期（14）** | `list_profiles`、`get_profile`、`create_profile`、`update_profile`、`trash_profile`、`batch_profiles`、`launch_profile`、`stop_profile`、`profile_status`、`verify_profile`、`run_self_test`、`reset_fingerprint`、`engine_info`、`get_cdp_endpoint` |
 | **代理与 GeoIP（8）** | `parse_proxy_text`、`test_proxy`、`get_direct_ip`、`assign_profile_proxy`、`align_profile_proxy`、`list_proxies`、`create_proxy`、`check_proxy` |
-| **CDP 页面操控（16）** | `list_pages`、`new_page`、`close_page`、`navigate_page`、`navigate_history`、`wait_for_page`、`snapshot_page`、`move_mouse`、`click_page`、`hover_page`、`drag_page`、`scroll_page`、`fill_page`、`press_key`、`evaluate_page`、`screenshot_page` |
-| **凭证、同步器与书签（7）** | `get_profile_totp`、`autofill_profile_login`、`paste_as_human`、`arrange_windows`、`broadcast_windows`、`warmup_profile`、`manage_bookmarks` |
+| **CDP 页面操控（24）** | `list_pages`、`new_page`、`open_or_reuse_tab`、`activate_page`、`close_page`、`navigate_page`、`navigate_history`、`wait_for_page`、`snapshot_page`、`run_browser_steps`、`move_mouse`、`click_page`、`hover_page`、`drag_page`、`scroll_page`、`fill_page`、`press_key`、`handle_dialog`、`upload_file_to_page`、`download_click`、`capture_network_json`、`evaluate_page`、`screenshot_page`、`default_browser_status` |
+| **凭证、社媒、同步器与书签（12）** | `get_profile_totp`、`autofill_profile_login`、`paste_as_human`、`arrange_windows`、`broadcast_windows`、`warmup_profile`、`manage_bookmarks`、`stage_social_media`、`schedule_social_post`、`batch_schedule_social_posts`、`list_social_calendar`、`run_social_calendar_task` |
 | **登录态、扩展与定时调度（13）** | `get_cookies`、`set_cookies`、`copy_cookies`、`sync_profile_state`、`list_extensions`、`set_profile_extensions`、`list_schedules`、`create_schedule`、`run_schedule`、`list_groups`、`create_group`、`list_tags`、`stats` |
 
 </details>

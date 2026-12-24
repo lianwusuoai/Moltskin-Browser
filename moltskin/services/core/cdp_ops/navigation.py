@@ -8,11 +8,13 @@ from pathlib import Path
 import time
 from typing import Any
 
-from ..cdp_common import CDPError, _find_element_iife, _navigation_attempt
+from .. import frame_controls
+from ..cdp_common import CDPError, _navigation_attempt, _resolve_target_iife
 from .runner import (
     attach_page,
     call,
     eval_isolated,
+    frame_op,
     page_targets,
     resolve_page_target,
     send_async,
@@ -53,9 +55,11 @@ def navigate_op(
     timeout: float = 30.0,
 ):
     sid, target = yield attach_page(target_id, activate=True)
+    prev_url = str(target.get("url") or "")
     deadline = time.monotonic() + timeout
     yield set_deadline(deadline)
-    # A pending navigation can block frame reads until its response headers arrive.
+    # A pending navigation can block frame reads until its response headers arrive,
+    # so Page.navigate MUST be sent before any Page.getFrameTree call.
     with _navigation_attempt(profile_dir, target["target_id"]) as is_current:
         try:
             nav = yield call("Page.navigate", {"url": clean_url}, session_id=sid)
@@ -67,15 +71,33 @@ def navigate_op(
             raise
     if nav.get("errorText"):
         raise CDPError("NAVIGATION_FAILED", f"页面加载失败：{nav['errorText']}", 502)
-    expected_loader = nav.get("loaderId")
+    expected_loader = str(nav.get("loaderId") or "")
+    seen_expected_loader = False
     desired = ("interactive", "complete") if wait_until == "domcontentloaded" else ("complete",)
     while time.monotonic() < deadline:
         try:
+            loader_mismatch = False
             if expected_loader and wait_until != "none":
                 tree = yield call("Page.getFrameTree", session_id=sid)
-                if tree["frameTree"]["frame"].get("loaderId") != expected_loader:
-                    yield sleep(0.05)
-                    continue
+                frame_info = (tree.get("frameTree") or {}).get("frame") or {}
+                cur_loader = str(frame_info.get("loaderId") or "")
+                cur_frame_url = str(frame_info.get("url") or "")
+                if cur_loader == expected_loader:
+                    seen_expected_loader = True
+                elif not seen_expected_loader:
+                    # Wait for the new loader unless a fast JS/meta redirect already committed
+                    # a different destination URL than both the pre-navigation URL and about:blank.
+                    redirected_already = bool(
+                        cur_frame_url
+                        and cur_frame_url != "about:blank"
+                        and cur_frame_url != prev_url
+                        and cur_frame_url != clean_url
+                    )
+                    if not redirected_already:
+                        loader_mismatch = True
+            if loader_mismatch:
+                yield sleep(0.05)
+                continue
             info = (
                 yield eval_isolated(
                     sid,
@@ -112,7 +134,47 @@ def wait_for_op(
     txt = (text or "").strip()
     url_sub = (url_contains or "").strip()
     wait_sec = max(0.1, min(float(timeout), 120.0))
-    find_expr = _find_element_iife(sel) if sel else "null"
+    if sel.startswith(frame_controls.PREFIX):
+        started = time.monotonic()
+        deadline = started + wait_sec
+        yield set_deadline(deadline)
+        sid, target = yield attach_page(target_id)
+        last_url = str(target.get("url") or "")
+        while time.monotonic() < deadline:
+            info = (yield eval_isolated(sid, "({url: location.href, title: document.title || ''})")) or {}
+            last_url = str(info.get("url") or last_url)
+            url_ok = (not url_sub) or (url_sub in last_url)
+            text_ok = True
+            if txt and url_ok:
+                body_txt = (
+                    yield eval_isolated(
+                        sid, "(document.body && (document.body.innerText || document.body.textContent)) || ''"
+                    )
+                ) or ""
+                text_ok = txt in str(body_txt)
+            if url_ok and text_ok:
+                found = False
+                try:
+                    yield frame_op(frame_controls.locate(sid, target["target_id"], sel))
+                    found = True
+                except CDPError as exc:
+                    if exc.code not in ("ELEMENT_NOT_FOUND", "ELEMENT_HIDDEN", "STALE_FRAME_REF", "ELEMENT_OBSCURED"):
+                        raise
+                    if exc.code == "ELEMENT_OBSCURED":
+                        found = True
+                sel_ok = (not found) if state == "hidden" else found
+                if sel_ok:
+                    return {
+                        "target_id": target["target_id"],
+                        "matched": True,
+                        "url": last_url,
+                        "title": str(info.get("title") or ""),
+                        "elapsed_ms": int((time.monotonic() - started) * 1000),
+                    }
+            yield sleep(min(0.1, max(0.0, deadline - time.monotonic())))
+        raise CDPError("WAIT_TIMEOUT", f"等待页面条件超时（{wait_sec:.1f}s）：当前 URL={last_url}", 408)
+
+    resolve_expr = _resolve_target_iife(sel) if sel else "null"
     url_expr = f"location.href.includes({json.dumps(url_sub)})" if url_sub else "true"
     check_script = f"""
     () => {{
@@ -127,11 +189,16 @@ def wait_for_op(
       }}
       const hasSel = {json.dumps(bool(sel))};
       if (hasSel) {{
-        const el = {find_expr};
+        const resolved = {resolve_expr};
+        if (resolved && resolved.stale && resolved.reason !== 'node_detached') {{
+          return {{ matched: false, stale: true, reason: resolved.reason || 'stale', url: location.href, title: document.title || '' }};
+        }}
+        const el = resolved && !resolved.stale ? resolved.el : null;
         const isVis = (node) => {{
           if (!node) return false;
           const st = window.getComputedStyle(node);
           if (!st || st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return false;
+          if (typeof node.checkVisibility === 'function' && !node.checkVisibility({{ checkOpacity: true, checkVisibilityCSS: true }})) return false;
           const r = node.getBoundingClientRect();
           return r.width > 0 && r.height > 0;
         }};
@@ -186,6 +253,12 @@ def wait_for_op(
             res = yield eval_isolated(sid, f"({observe})({check_script}, {budget_ms})")
             if isinstance(res, dict):
                 last_info = res
+                if res.get("stale"):
+                    raise CDPError(
+                        "STALE_ELEMENT_REF",
+                        f"页面已变化或等待目标引用已失效（{sel}），请重新获取快照后再等待",
+                        409,
+                    )
                 if res.get("matched"):
                     return {
                         "target_id": target["target_id"],
@@ -219,7 +292,15 @@ def navigate_history_op(
     timeout: float = 15.0,
 ):
     sid, target = yield attach_page(target_id)
+    before_loader = ""
+    before_url = str(target.get("url") or "")
+    with suppress(CDPError, OSError):
+        tree0 = yield call("Page.getFrameTree", session_id=sid)
+        frame0 = (tree0.get("frameTree") or {}).get("frame") or {}
+        before_loader = str(frame0.get("loaderId") or "")
+        before_url = str(frame0.get("url") or before_url)
     navigated = True
+    expected_url = ""
     if act == "reload":
         yield call("Page.reload", {"ignoreCache": False}, session_id=sid)
     else:
@@ -228,6 +309,7 @@ def navigate_history_op(
         entries = hist.get("entries") or []
         next_idx = idx - 1 if act == "back" else idx + 1
         if 0 <= next_idx < len(entries):
+            expected_url = str(entries[next_idx].get("url") or "")
             yield call(
                 "Page.navigateToHistoryEntry",
                 {"entryId": entries[next_idx]["id"]},
@@ -238,19 +320,35 @@ def navigate_history_op(
 
     if navigated:
         deadline = time.monotonic() + min(timeout, 8.0)
+        commit_grace_until = time.monotonic() + 1.5
         while time.monotonic() < deadline:
             yield sleep(0.06)
             try:
+                cur_loader = ""
+                if before_loader:
+                    tree = yield call("Page.getFrameTree", session_id=sid)
+                    cur_loader = str(((tree.get("frameTree") or {}).get("frame") or {}).get("loaderId") or "")
                 info = yield eval_isolated(
                     sid,
                     "({url: location.href, title: document.title || '', state: document.readyState})",
                 )
                 if isinstance(info, dict) and info.get("state") in ("interactive", "complete"):
+                    cur_url = str(info.get("url") or "")
+                    loader_changed = bool(before_loader and cur_loader and cur_loader != before_loader)
+                    url_changed = bool(cur_url and cur_url != before_url)
+                    # Wait briefly for Chromium to commit reload/history navigation rather than
+                    # immediately returning the stale pre-navigation document.
+                    if act == "reload":
+                        if not loader_changed and time.monotonic() < commit_grace_until:
+                            continue
+                    elif expected_url and expected_url != before_url:
+                        if not loader_changed and not url_changed and time.monotonic() < commit_grace_until:
+                            continue
                     return {
                         "target_id": target["target_id"],
                         "action": act,
                         "navigated": True,
-                        "url": info.get("url", ""),
+                        "url": cur_url,
                         "title": info.get("title", ""),
                         "ready_state": info.get("state", ""),
                     }

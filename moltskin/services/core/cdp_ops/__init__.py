@@ -14,6 +14,7 @@ from .input_ops import (
     press_key_op,
     scroll_op,
     trusted_clear_focused_op,
+    type_focused_op,
 )
 from .inspection import evaluate_op, screenshot_op, snapshot_op
 from .navigation import (
@@ -67,5 +68,6 @@ __all__ = [
     "set_file_input_op",
     "snapshot_op",
     "trusted_clear_focused_op",
+    "type_focused_op",
     "wait_for_op",
 ]

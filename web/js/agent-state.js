@@ -533,8 +533,9 @@ function renderPinnedWindowChips() {
   if (typeof syncAgentComposerInputState === "function") syncAgentComposerInputState();
 }
 
-function openPinWindowPopover(anchor) {
+function openPinWindowPopover(anchor, opts = {}) {
   if (!state.profiles.length) return toast("当前还没有创建浏览器窗口", true);
+  const stripTrailingAt = Boolean(opts && opts.stripTrailingAt);
   const ordered = state.profiles.toSorted((a, b) => profileSeq(a.id) - profileSeq(b.id));
   const itemsHtml = `<div class="pop-title">引用窗口至当前对话</div><div class="scroll-list">` +
     ordered.map((p) => {
@@ -546,8 +547,18 @@ function openPinWindowPopover(anchor) {
   pop.querySelectorAll("[data-pin-opt]").forEach((cb) => {
     cb.onchange = () => {
       const pid = cb.dataset.pinOpt;
-      if (cb.checked && !agentState.pinnedIds.includes(pid)) agentState.pinnedIds.push(pid);
-      else if (!cb.checked) agentState.pinnedIds = agentState.pinnedIds.filter((x) => x !== pid);
+      if (cb.checked && !agentState.pinnedIds.includes(pid)) {
+        agentState.pinnedIds.push(pid);
+        if (stripTrailingAt) {
+          const inp = $("agentInput");
+          if (inp && /(?:^|\s)@$/.test(inp.value)) {
+            inp.value = inp.value.replace(/@$/, "");
+            if (typeof syncAgentComposerInputState === "function") syncAgentComposerInputState();
+          }
+        }
+      } else if (!cb.checked) {
+        agentState.pinnedIds = agentState.pinnedIds.filter((x) => x !== pid);
+      }
       renderPinnedWindowChips();
     };
   });

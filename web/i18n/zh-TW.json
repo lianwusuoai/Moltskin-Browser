@@ -5548,7 +5548,9 @@
     "，可核对请求头和网页读到的 UA。": "，可核對請求標頭和網頁讀取到的 UA。",
     "，多账号高频并发易关联风控": "，多帳號高頻並行易關聯風控",
     "，当前支持 1 至": "，目前支援 1 至",
-    "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": "，請選擇同一主版本或更高版本。測試舊核心時請建立新環境。"
+    "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": "，請選擇同一主版本或更高版本。測試舊核心時請建立新環境。",
+    "指纹实测与 Antigravity / Codex / Claude MCP": "指紋實測與 Antigravity / Codex / Claude MCP",
+    "可核对请求头与硬件读数。外部编程智能体（Antigravity、Codex、Claude Code、Cursor、Windsurf）可通过内置 MCP Server 调用全部 71 个无痕操控工具：": "可核對請求標頭與硬體讀數。外部程式開發代理（Antigravity、Codex、Claude Code、Cursor、Windsurf）可透過內建 MCP Server 呼叫全部 71 個無痕操控工具："
   },
   "tpl": [
     [
