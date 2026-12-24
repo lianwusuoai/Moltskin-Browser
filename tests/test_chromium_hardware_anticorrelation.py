@@ -132,7 +132,10 @@ PROBE = """async () => {
     outputLatency: context.outputLatency,
     maxChannelCount: context.destination.maxChannelCount,
   };
-  await context.close();
+  await Promise.race([
+    context.close().catch(() => {}),
+    new Promise(r => setTimeout(r, 300)),
+  ]);
   const devices = (await navigator.mediaDevices.enumerateDevices()).map(device => ({
     kind: device.kind,
     deviceId: device.deviceId,

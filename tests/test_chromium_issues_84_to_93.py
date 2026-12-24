@@ -345,7 +345,12 @@ def test_issue91_audio_latency_and_channels_vary_deterministically_across_seeds(
                         output: ctx.outputLatency,
                         ch: ctx.destination.maxChannelCount,
                       };
-                      await ctx.close();
+                      // Cap AudioContext.close() wait: headless macOS CI VMs without CoreAudio
+                      // hardware can stall ~3 min waiting on HAL teardown; browser.close() tears it down.
+                      await Promise.race([
+                        ctx.close().catch(() => {}),
+                        new Promise(r => setTimeout(r, 300)),
+                      ]);
                       return out;
                     }"""
                 )

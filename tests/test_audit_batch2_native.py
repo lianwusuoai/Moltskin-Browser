@@ -218,27 +218,33 @@ def test_batch2_speech_19_locales_android_en_gb_and_cross_os_linux():
     binary, _, caps = probe_capabilities(default_binary())
     assert SPEECH_VOICES_CAPABILITY in caps
 
-    def _voices(args: list[str]) -> list[dict]:
+    def _voices(args: list[str], *, expect_non_empty: bool = True) -> list[dict]:
         with sync_playwright() as driver:
             browser = driver.chromium.launch(executable_path=str(binary), headless=True, args=args)
             try:
                 page = browser.new_page()
                 page.set_content("<html><body>speech batch2</body></html>")
                 return page.evaluate(
-                    """async () => {
+                    """async (expectNonEmpty) => {
                       // First call triggers async mojom voice list initialization.
+                      // On cold headless macOS CI VMs, NSSpeechSynthesizer / mojom
+                      // init can take >1s or emit an initial empty voiceschanged event.
                       let list = speechSynthesis.getVoices();
                       if (!list.length) {
                         await new Promise(resolve => {
                           let done = false;
                           const finish = () => { if (!done) { done = true; resolve(); } };
-                          speechSynthesis.onvoiceschanged = finish;
-                          const deadline = Date.now() + 800;
+                          speechSynthesis.onvoiceschanged = () => {
+                            if (!expectNonEmpty || speechSynthesis.getVoices().length) {
+                              finish();
+                            }
+                          };
+                          const deadline = Date.now() + (expectNonEmpty ? 8000 : 1200);
                           const poll = () => {
                             if (speechSynthesis.getVoices().length || Date.now() >= deadline) {
                               finish();
                             } else {
-                              setTimeout(poll, 40);
+                              setTimeout(poll, 50);
                             }
                           };
                           poll();
@@ -248,7 +254,8 @@ def test_batch2_speech_19_locales_android_en_gb_and_cross_os_linux():
                       return list.map(v => ({
                         name: v.name, lang: v.lang, def: v.default
                       }));
-                    }"""
+                    }""",
+                    expect_non_empty,
                 )
             finally:
                 browser.close()
@@ -270,7 +277,10 @@ def test_batch2_speech_19_locales_android_en_gb_and_cross_os_linux():
 
     # Cross-OS Linux on macOS/Windows host never leaks host Apple/Microsoft voices
     if sys.platform != "linux":
-        linux_v = _voices(["--moltskin-platform=linux:6.8.0:x86_64", "--moltskin-locale=en-US"])
+        linux_v = _voices(
+            ["--moltskin-platform=linux:6.8.0:x86_64", "--moltskin-locale=en-US"],
+            expect_non_empty=False,
+        )
         assert linux_v == [], linux_v
 
 
