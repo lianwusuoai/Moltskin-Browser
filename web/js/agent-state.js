@@ -123,6 +123,7 @@ const FALLBACK_AGENT_PROVIDERS = [
 const agentState = {
   open: false,
   wide: false,
+  focus: false,
   _wideInit: false,
   monitorHiddenByUser: false,
   sessionId: "",
@@ -140,6 +141,9 @@ const agentState = {
   providers: FALLBACK_AGENT_PROVIDERS.map((p) => ({ ...p, models: p.models.map((m) => ({ ...m })) })),
   streaming: false,
   abortCtrl: null,
+  pendingTakeover: null,
+  pausedForTakeoverPid: "",
+  queuedPrompt: "",
   pinnedIds: [],
   attachedEndpoints: [],
   attachedMedia: [],

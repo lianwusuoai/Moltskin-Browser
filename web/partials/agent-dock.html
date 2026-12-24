@@ -7,8 +7,10 @@
         <strong id="agentTitleText" hidden></strong>
       </div>
       <div class="agent-head-actions">
+        <button class="agent-icon-btn" type="button" id="agentShowMonitorBtn" title="显示实时画面监视器" aria-label="显示实时画面监视器" hidden><svg class="i"><use href="#i-eye"/></svg></button>
         <button class="agent-icon-btn" type="button" id="agentThreadsBtn" title="历史对话" aria-label="历史对话记录" aria-expanded="false" aria-haspopup="dialog" aria-controls="agentThreadHistory" popovertarget="agentThreadHistory"><svg class="i"><use href="#i-history"/></svg></button>
         <button class="agent-icon-btn" type="button" id="agentWideBtn" title="宽屏视图" aria-label="切换宽屏模式"><svg class="i"><use href="#i-expand"/></svg></button>
+        <button class="agent-icon-btn" type="button" id="agentFocusBtn" title="AI 沉浸全屏工作台" aria-label="切换 AI 沉浸全屏工作台"><svg class="i"><use href="#i-columns"/></svg></button>
         <button class="agent-icon-btn" type="button" id="agentResetBtn" title="新建对话" aria-label="新建对话"><svg class="i"><use href="#i-plus"/></svg></button>
         <button class="agent-collapse-pill" type="button" id="agentCollapseBtn" title="向右收起 AI 中控栏 (⌘J)" aria-label="收起右侧中控栏"><span>收起</span><svg class="i"><use href="#i-panel-right"/></svg></button>
       </div>
@@ -47,6 +49,7 @@
         </div>
       </div>
       <div class="agent-monitor-single" id="agentMonitorSingle">
+        <div class="agent-monitor-urlbar" id="agentMonitorUrlBar" hidden></div>
         <div class="agent-monitor-stage single-stage" id="agentMonitorSingleStage">
           <img id="agentMonitorImg" width="1280" height="800" alt="当前操控窗口实时画面">
           <div class="mon-stage-placeholder" id="agentMonitorSingleEmpty" hidden><span>正在同步浏览器实时画面…</span></div>
@@ -73,6 +76,7 @@
     </div>
 
     <div class="agent-foot">
+      <div class="agent-queue-bar" id="agentQueueBar" hidden aria-live="polite"></div>
       <div class="agent-composer" id="agentComposerBox">
         <div class="agent-context-row">
           <button type="button" class="agent-pin-add" id="agentPinAddBtn" title="引用指定浏览器窗口"><svg class="i" aria-hidden="true"><use href="#i-at"/></svg><span>引用窗口</span></button>

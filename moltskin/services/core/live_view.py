@@ -1303,6 +1303,19 @@ class LiveViewportManager:
                 time.sleep(0.015)
         return relay
 
+    def sync_active_target(self, profile_id: str, target_id: str) -> None:
+        """Keep an active monitor/live viewport relay following the tab the Agent is operating on."""
+        tid = str(target_id or "").strip()
+        if not profile_id or not tid:
+            return
+        relay = self.get(profile_id)
+        if relay is None or not getattr(relay, "is_alive", False):
+            return
+        if not hasattr(relay, "target_id") or not hasattr(relay, "_pending_switch_target"):
+            return
+        if relay.target_id != tid:
+            relay._pending_switch_target = tid
+
     def get_last_cursor(self, profile_id: str, max_age_s: float = 20.0) -> dict[str, Any] | None:
         relay = self.get(profile_id)
         if relay is None:

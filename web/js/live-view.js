@@ -238,12 +238,11 @@ async function _liveConnectStream(profileId, isReconnect = false) {
   }
 
   try {
-    const stageEl = $("liveStage");
-    const sw = Math.round(stageEl.clientWidth || 1240);
-    const sh = Math.round(stageEl.clientHeight || 780);
+    // Pass width:0, height:0 by default so opening the live viewport NEVER resizes
+    // the underlying browser window or alters its screen/viewport fingerprint.
     const sess = await api(`/profiles/${encodeURIComponent(profileId)}/live/session`, {
       method: "POST",
-      body: JSON.stringify({ width: sw, height: sh }),
+      body: JSON.stringify({ width: 0, height: 0 }),
     });
     if (!$("liveViewMask").open || liveViewState.profileId !== profileId) return;
     _liveApplyMeta(sess);
@@ -333,16 +332,35 @@ window._syncLiveStageAiAura = function _syncLiveStageAiAura(profileId, pulseMs =
   if (pulseMs > 0) {
     stg._aiAuraUntil = Math.max(stg._aiAuraUntil || 0, Date.now() + pulseMs);
   }
-  const acting = (stg._aiAuraUntil || 0) > Date.now() || (typeof isProfileAiActing === "function" && isProfileAiActing(profileId));
+  const isPausedHere = Boolean(
+    (agentState.pausedForTakeoverPid && agentState.pausedForTakeoverPid === profileId)
+    || (agentState.pendingTakeover && (!agentState.pendingTakeover.profile_id || agentState.pendingTakeover.profile_id === profileId))
+  );
+  const acting = !isPausedHere && (
+    (stg._aiAuraUntil || 0) > Date.now()
+    || (typeof isProfileAiActing === "function" && isProfileAiActing(profileId))
+  );
   stg.classList.toggle("ai-acting", acting);
   if (typeof window.syncAiFluidAura === "function") window.syncAiFluidAura(stg, acting);
   if (pill) {
-    pill.hidden = !acting;
-    if (acting) {
+    pill.hidden = !(acting || isPausedHere);
+    pill.classList.toggle("is-paused", isPausedHere);
+    if (acting || isPausedHere) {
       const p = (state.profiles || []).find((x) => x.id === profileId);
       if (titleEl) titleEl.textContent = p ? p.name : "Moltskin Agent";
-      if (txt) txt.textContent = "Agent 正在控制";
-      if (takeBtn) takeBtn.textContent = "接管";
+      if (isPausedHere) {
+        if (txt) txt.textContent = "人工接管中 · AI 已暂停";
+        if (takeBtn) {
+          takeBtn.textContent = "交还 AI 继续";
+          takeBtn.dataset.mode = "resume";
+        }
+      } else {
+        if (txt) txt.textContent = "Agent 正在控制";
+        if (takeBtn) {
+          takeBtn.textContent = "接管";
+          takeBtn.dataset.mode = "pause";
+        }
+      }
       if (stopBtn) stopBtn.textContent = "终止任务";
     }
   }
@@ -354,7 +372,17 @@ window._syncLiveStageAiAura = function _syncLiveStageAiAura(profileId, pulseMs =
   }
 };
 
-$("liveAiTakeoverBtn")?.addEventListener("click", () => {
+$("liveAiTakeoverBtn")?.addEventListener("click", async () => {
+  const btn = $("liveAiTakeoverBtn");
+  const pid = liveViewState.profileId;
+  if (btn?.dataset.mode === "resume") {
+    agentState.pausedForTakeoverPid = "";
+    if (typeof window._resumeAgentTakeover === "function") {
+      window._resumeAgentTakeover("");
+    }
+    window._syncLiveStageAiAura(pid, 0);
+    return;
+  }
   const stg = $("liveStage");
   if (stg) {
     clearTimeout(stg._aiAuraTimer);
@@ -362,13 +390,34 @@ $("liveAiTakeoverBtn")?.addEventListener("click", () => {
     stg.classList.remove("ai-acting");
     if (typeof window.syncAiFluidAura === "function") window.syncAiFluidAura(stg, false);
   }
-  const pill = $("liveStageAiPill");
-  if (pill) pill.hidden = true;
+  let backendPaused = false;
+  try {
+    const res = await api("/agent/takeover", {
+      method: "POST",
+      body: JSON.stringify({
+        session_id: agentState.sessionId || "",
+        profile_id: pid || "",
+      }),
+    });
+    backendPaused = Boolean(res?.paused);
+  } catch (_) {}
+  if (backendPaused && pid) {
+    agentState.pausedForTakeoverPid = pid;
+    window._syncLiveStageAiAura(pid, 0);
+    toast("已暂停 AI 并切换为人工接管，完成后点击「交还 AI 继续」");
+  } else {
+    const pill = $("liveStageAiPill");
+    if (pill) pill.hidden = true;
+    toast("已切换为手动接管操控");
+  }
   $("liveViewCanvas")?.focus({ preventScroll: true });
-  toast("已切换为手动接管操控");
 });
 
 $("liveAiStopBtn")?.addEventListener("click", () => {
+  agentState.pausedForTakeoverPid = "";
+  if (agentState.pendingTakeover && typeof agentState.pendingTakeover.cancel === "function") {
+    agentState.pendingTakeover.cancel();
+  }
   const stopBtn = $("agentStopBtn");
   if (stopBtn && !stopBtn.hidden) stopBtn.click();
   const stg = $("liveStage");
@@ -379,7 +428,10 @@ $("liveAiStopBtn")?.addEventListener("click", () => {
     if (typeof window.syncAiFluidAura === "function") window.syncAiFluidAura(stg, false);
   }
   const pill = $("liveStageAiPill");
-  if (pill) pill.hidden = true;
+  if (pill) {
+    pill.classList.remove("is-paused");
+    pill.hidden = true;
+  }
 });
 
 function openLiveViewport(profileId) {
@@ -423,22 +475,9 @@ function openLiveViewport(profileId) {
     const sh = Math.round(stageEl.clientHeight || 780);
     if (sw >= 400 && sh >= 300) _liveControl("fit_viewport", { width: sw, height: sh });
   };
+  // Fingerprint-safe: never auto-resize the underlying browser window on modal open/resize;
+  // only resize when the user explicitly clicks the opt-in "宽屏/适配" button.
   $("liveFitBtn").onclick = fitToStage;
-  if (typeof ResizeObserver === "function") {
-    let resizeTimer = null;
-    new ResizeObserver(() => {
-      if (!$("liveViewMask").open || !liveViewState.profileId) return;
-      clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(() => {
-        const stageEl = $("liveStage");
-        const sw = Math.round(stageEl.clientWidth || 0);
-        const sh = Math.round(stageEl.clientHeight || 0);
-        if (sw >= 400 && sh >= 300 && (Math.abs(sw - liveViewState.deviceWidth) > 16 || Math.abs(sh - liveViewState.deviceHeight) > 16)) {
-          fitToStage();
-        }
-      }, 260);
-    }).observe($("liveStage"));
-  }
   $("liveTabsBar").addEventListener("click", (e) => {
     const closeBtn = e.target.closest("[data-live-close]");
     if (closeBtn) {
@@ -479,11 +518,22 @@ function openLiveViewport(profileId) {
       focusInput();
     }
   });
-  $("livePasteBtn").onclick = () => {
-    const text = prompt("输入或粘贴要发送到当前焦点输入框的文本（支持中文、密码、验证码）：");
+  $("livePasteBtn").onclick = async () => {
+    let text = "";
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.readText === "function") {
+        text = await navigator.clipboard.readText();
+      }
+    } catch (_) {
+      text = "";
+    }
+    if (!text) {
+      text = prompt("输入或粘贴要发送到当前焦点输入框的文本（支持中文、密码、验证码）：") || "";
+    }
     if (text) {
       _livePostInput([{ kind: "insertText", text }]);
       focusInput();
+      toast("已将文本粘贴到当前输入框");
     }
   };
 
@@ -630,6 +680,15 @@ function openLiveViewport(profileId) {
   };
   document.addEventListener("keydown", (e) => { if (_isLiveKeyTarget(e)) handleKeyDown(e); });
   document.addEventListener("keyup", (e) => { if (_isLiveKeyTarget(e)) handleKeyUp(e); });
+  document.addEventListener("paste", (e) => {
+    if (!_isLiveKeyTarget(e)) return;
+    if (e.target === ime) return;
+    const text = e.clipboardData?.getData("text");
+    if (text) {
+      e.preventDefault();
+      _livePostInput([{ kind: "insertText", text }]);
+    }
+  });
   canvas.addEventListener("click", focusInput);
 })();
 

@@ -152,6 +152,7 @@ BASE_SYSTEM_PROMPT = """你是内嵌于 Moltskin 指纹浏览器控制台的 **�
    - **双窗/多窗必须同一轮并发发出**：当用户要求同时操作 2 个或更多窗口（例如同时打开网页、同时点击元素、同时输入不同文案、同时滚动浏览、同时读取快照）时，你必须在**同一轮回复中一次性并发返回所有目标窗口的工具调用**（例如同一批次同时发出窗口 A 和窗口 B 的 `click_element` / `navigate_page` / `type_text_human` / `scroll_page` / `snapshot_page` / `read_window_memory`，或直接调用 `batch_dispatch_windows`）。底层引擎会在多线程中同时驱动所有窗口，使用户在监视器四宫格中同时看到多个窗口的炫彩边框与各自独立的鼠标实时移动，切勿拆成多轮串行逐个操作。
    - **默认后台静默操控**：当用户说「打开某窗口」「操控某窗口打开某网页/点击/输入」或「批量打开几个窗口」时，所有实时画面和鼠标轨迹都会直接呈现在控制台上方的小窗口监视器中。除非用户明确要求「把桌面窗口宫格平铺 / 排列到屏幕上」，否则**一律保持 `arrange_layout="none"`，且不要调用 `arrange_windows`**，确保外部浏览器窗口保持原地不动、不跳到前台遮挡控制台；回复时也不要声称“已宫格排列”。
    - 点击最终的「发布 / Post / Tweet / Share / 发送 / 提交」按钮时，调用 `click_element`（或 `batch_dispatch_windows` 子任务）必须传 `purpose="publish_or_submit"`。
+   - 遇到人机验证码（CAPTCHA / Cloudflare / 滑块）、二维码扫码登录、短信/App 二次确认或风控拦截页时，**严禁盲目重复点击或尝试绕过验证码**，必须立即调用 `request_human_takeover` 暂停自动化并邀请用户在接管大屏中人工处理；用户点击「交还 AI 继续」后再调用 `snapshot_page` 确认页面最新状态并继续。
    - 若某个窗口因代理失效或网络断开报错（如 `ERR_CONNECTION_CLOSED`、`ERR_PROXY_CONNECTION_FAILED`、`ERR_TIMED_OUT`），不要反复循环点击 `#reload-button` 重试，直接完成其余正常窗口并如实告知用户该窗口网络异常即可。"""
 
 
@@ -1347,6 +1348,9 @@ class AgentSession:
     approved_profiles_in_session: set[str] = field(default_factory=set)
     pending: PendingConfirmation | None = None
     cancel_event: threading.Event = field(default_factory=threading.Event)
+    pause_event: threading.Event = field(default_factory=threading.Event)
+    paused_profile_id: str = ""
+    pause_reason: str = ""
     turn_lock: threading.Lock = field(default_factory=threading.Lock)
     created_at: str = field(default_factory=db.now)
     updated_at: float = field(default_factory=time.time)
@@ -1510,6 +1514,9 @@ class AgentOrchestrator:
         with self._lock:
             sess = self._sessions.get(session_id)
         if sess is not None:
+            sess.pause_event.clear()
+            sess.paused_profile_id = ""
+            sess.pause_reason = ""
             sess.cancel_event.set()
             acquired = sess.turn_lock.acquire(timeout=0.5)
             try:
@@ -1529,6 +1536,86 @@ class AgentOrchestrator:
                 if acquired:
                     sess.turn_lock.release()
         return {"stopped": True, "session_id": session_id}
+
+    def pause_for_takeover(self, session_id: str, *, profile_id: str = "", reason: str = "") -> dict[str, Any]:
+        """Pause an active Side Agent turn cleanly for manual browser takeover without dropping the conversation."""
+        with self._lock:
+            sess = self._sessions.get(session_id) if session_id else None
+            if sess is None and profile_id:
+                # Locate the most recent active session touching this profile (e.g. takeover clicked from Live Viewport)
+                candidates = [
+                    s for s in self._sessions.values()
+                    if not s.deleted and (
+                        profile_id in s.touched_profile_ids
+                        or profile_id in s.pinned_profile_ids
+                        or s.turn_lock.locked()
+                    )
+                ]
+                candidates.sort(key=lambda s: (s.turn_lock.locked(), s.updated_at), reverse=True)
+                sess = candidates[0] if candidates else None
+        if sess is None:
+            return {"paused": False, "active_turn": False, "session_id": session_id}
+        active_turn = sess.turn_lock.locked()
+        if not active_turn:
+            return {"paused": False, "active_turn": False, "session_id": sess.session_id}
+        sess.paused_profile_id = profile_id or (next(iter(sess.touched_profile_ids), "") if sess.touched_profile_ids else "")
+        sess.pause_reason = reason or "你已手动接管该窗口，AI 已暂停操控。完成验证或登录操作后点击「交还 AI 继续」。"
+        sess.pause_event.set()
+        sess.cancel_event.set()
+        return {
+            "paused": True,
+            "active_turn": True,
+            "session_id": sess.session_id,
+            "profile_id": sess.paused_profile_id,
+        }
+
+    def _build_takeover_confirm_event(
+        self,
+        sess: AgentSession,
+        *,
+        mode: str,
+        model: str,
+        profile_id: str = "",
+        reason: str = "",
+        instructions: str = "",
+        remaining_calls: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        confirm_id = f"cfm_{uuid.uuid4().hex[:10]}"
+        pid = (profile_id or sess.paused_profile_id or (sess.pinned_profile_ids[0] if sess.pinned_profile_ids else "")).strip()
+        prof = _strip_dir(_profile_brief(pid)) if pid else None
+        frames: list[dict[str, Any]] = []
+        if pid and prof and prof.get("status") == "running":
+            snap = _capture_preview_jpeg(pid)
+            if snap:
+                frames.append({"profile": prof, "preview_image": snap})
+        clean_reason = (reason or sess.pause_reason or "需要你在接管大屏中完成人工操作，完成后点击「交还 AI 继续」。").strip()
+        clean_instr = (instructions or "").strip()
+        question = f"{clean_reason}\n{clean_instr}" if clean_instr else clean_reason
+        sess.pending = PendingConfirmation(
+            confirm_id=confirm_id,
+            confirm_kind="takeover",
+            mode=mode,
+            model=model,
+            remaining_calls=list(remaining_calls or []),
+            profile=prof,
+            profiles=[prof] if prof else [],
+            actions=[],
+            question=question,
+            allow_multiple=False,
+        )
+        return {
+            "type": "confirm_required",
+            "confirm_id": confirm_id,
+            "confirm_kind": "takeover",
+            "question": question,
+            "reason": clean_reason,
+            "instructions": clean_instr,
+            "profile": prof,
+            "profiles": [prof] if prof else [],
+            "actions": [],
+            "editable_drafts": [],
+            "window_frames": frames,
+        }
 
     def stream_user_turn(
         self,
@@ -1551,6 +1638,9 @@ class AgentOrchestrator:
         with sess.turn_lock:
             turn_cancel = threading.Event()
             sess.cancel_event = turn_cancel
+            sess.pause_event.clear()
+            sess.paused_profile_id = ""
+            sess.pause_reason = ""
             sess.workspace = (workspace or "").strip().lower()[:32]
             sess.attached_endpoints = list(attached_endpoints or [])
             sess.updated_at = time.time()
@@ -1719,6 +1809,9 @@ class AgentOrchestrator:
         with sess.turn_lock:
             turn_cancel = threading.Event()
             sess.cancel_event = turn_cancel
+            sess.pause_event.clear()
+            sess.paused_profile_id = ""
+            sess.pause_reason = ""
             pending = sess.pending
             if pending is None or pending.confirm_id != confirm_id:
                 yield _sse({"type": "error", "code": "CONFIRM_EXPIRED", "message": "该确认请求已过期或已处理"})
@@ -1795,6 +1888,65 @@ class AgentOrchestrator:
                         self._persist_session(sess)
                         yield _sse({"type": "done", "awaiting_confirm": True})
                         return
+                yield from self._drive_loop(
+                    sess, mode=eff_mode, model=eff_model, api_key=api_key, completion_fn=fn_impl, cancel_ev=turn_cancel
+                )
+                return
+
+            # Special handling for Human Takeover Card (AI-requested or user-initiated pause)
+            if pending.confirm_kind == "takeover":
+                clean_note = (reject_note or "").strip()[:320]
+                if not approved:
+                    for tc in pending.remaining_calls:
+                        sess.messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc["id"],
+                                "content": json.dumps(
+                                    {"cancelled": True, "human_completed": False, "message": clean_note or "用户中止了接管后的任务"},
+                                    ensure_ascii=False,
+                                ),
+                            }
+                        )
+                    yield _sse({"type": "confirm_resolved", "confirm_id": confirm_id, "approved": False, "reject_note": clean_note})
+                    self._persist_session(sess)
+                    yield _sse({"type": "done", "awaiting_confirm": False})
+                    return
+
+                if pending.remaining_calls and str((pending.remaining_calls[0].get("function") or {}).get("name") or "") == "request_human_takeover":
+                    lead_tc = pending.remaining_calls[0]
+                    sess.messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": lead_tc["id"],
+                            "content": json.dumps(
+                                {
+                                    "approved": True,
+                                    "human_completed": True,
+                                    "note": clean_note or "用户已完成人工操作并交还控制权，请先调用 snapshot_page 确认最新页面状态后继续。",
+                                },
+                                ensure_ascii=False,
+                            ),
+                        }
+                    )
+                    yield _sse({"type": "confirm_resolved", "confirm_id": confirm_id, "approved": True, "reject_note": clean_note})
+                    rest_calls = pending.remaining_calls[1:]
+                    if rest_calls:
+                        paused = yield from self._execute_tool_batch(
+                            sess, rest_calls, mode=eff_mode, model=eff_model, approved_call_ids=set(), cancel_ev=turn_cancel
+                        )
+                        if paused:
+                            self._persist_session(sess)
+                            yield _sse({"type": "done", "awaiting_confirm": True})
+                            return
+                else:
+                    resume_txt = (
+                        f"我已完成手动接管操作（补充说明：{clean_note}），现在交还控制权给你。请先调用 snapshot_page 确认页面最新状态，再继续完成之前的任务。"
+                        if clean_note
+                        else "我已完成手动接管操作，现在交还控制权给你。请先调用 snapshot_page 确认页面最新状态，再继续完成之前的任务。"
+                    )
+                    sess.messages.append({"role": "user", "content": resume_txt})
+                    yield _sse({"type": "confirm_resolved", "confirm_id": confirm_id, "approved": True, "reject_note": clean_note})
                 yield from self._drive_loop(
                     sess, mode=eff_mode, model=eff_model, api_key=api_key, completion_fn=fn_impl, cancel_ev=turn_cancel
                 )
@@ -1958,6 +2110,13 @@ class AgentOrchestrator:
         exhausted_rounds = True
         try:
             for round_idx in range(max_rounds):
+                if sess.pause_event.is_set():
+                    sess.pause_event.clear()
+                    tk_ev = self._build_takeover_confirm_event(sess, mode=mode, model=model)
+                    self._persist_session(sess)
+                    yield _sse(tk_ev)
+                    yield _sse({"type": "done", "awaiting_confirm": True})
+                    return
                 if ev_flag.is_set():
                     raise AgentError("已停止当前任务")
 
@@ -2069,7 +2228,22 @@ class AgentOrchestrator:
                             else:
                                 yield _sse(ev)
                     else:
+                        if sess.pause_event.is_set():
+                            sess.pause_event.clear()
+                            tk_ev = self._build_takeover_confirm_event(sess, mode=mode, model=model)
+                            self._persist_session(sess)
+                            yield _sse(tk_ev)
+                            yield _sse({"type": "done", "awaiting_confirm": True})
+                            return
                         raise
+
+                if sess.pause_event.is_set():
+                    sess.pause_event.clear()
+                    tk_ev = self._build_takeover_confirm_event(sess, mode=mode, model=model)
+                    self._persist_session(sess)
+                    yield _sse(tk_ev)
+                    yield _sse({"type": "done", "awaiting_confirm": True})
+                    return
 
                 if assistant_msg is None:
                     exhausted_rounds = False
@@ -2085,7 +2259,14 @@ class AgentOrchestrator:
 
                 prev_msg_count = len(sess.messages)
                 paused = yield from self._execute_tool_batch(
-                    sess, tool_calls, mode=mode, model=model, approved_call_ids=set(), cancel_ev=ev_flag
+                    sess,
+                    tool_calls,
+                    mode=mode,
+                    model=model,
+                    approved_call_ids=set(),
+                    cancel_ev=ev_flag,
+                    round_num=round_idx + 1,
+                    max_rounds=max_rounds,
                 )
                 if paused:
                     self._persist_session(sess)
@@ -2221,6 +2402,27 @@ class AgentOrchestrator:
         cursors = {c[0]: c[1] for _, c in out if c is not None}
         return (frames, cursors)
 
+    @staticmethod
+    def _safe_args_preview(args: dict[str, Any]) -> dict[str, Any]:
+        """Sanitize tool call arguments for collapsible UI inspection (redacts secrets & truncates bulk text)."""
+        secret_keys = {"password", "pass", "api_key", "token", "secret", "totp_secret", "_cancel_event"}
+        out: dict[str, Any] = {}
+        for k, v in (args or {}).items():
+            kl = str(k).lower()
+            if kl in secret_keys or kl.startswith("_"):
+                continue
+            if any(s in kl for s in ("password", "secret", "token", "api_key")):
+                out[str(k)] = "***"
+            elif isinstance(v, str):
+                out[str(k)] = v if len(v) <= 220 else (v[:217] + "…")
+            elif isinstance(v, list):
+                out[str(k)] = f"[{len(v)} items]" if len(v) > 8 else v
+            elif isinstance(v, dict):
+                out[str(k)] = {dk: ("***" if "pass" in str(dk).lower() else dv) for dk, dv in list(v.items())[:10]}
+            else:
+                out[str(k)] = v
+        return out
+
     def _execute_tool_batch(
         self,
         sess: AgentSession,
@@ -2230,6 +2432,8 @@ class AgentOrchestrator:
         model: str,
         approved_call_ids: set[str] | None = None,
         cancel_ev: threading.Event | None = None,
+        round_num: int = 0,
+        max_rounds: int = 20,
     ) -> Iterator[str]:
         ev_flag = cancel_ev or sess.cancel_event
         approved_set = approved_call_ids or set()
@@ -2299,6 +2503,28 @@ class AgentOrchestrator:
             pos = 0
             n_total = len(parsed_specs)
             while pos < n_total:
+                if sess.pause_event.is_set():
+                    sess.pause_event.clear()
+                    for rem_spec in parsed_specs[pos:]:
+                        cid = rem_spec["call_id"]
+                        if cid not in answered_ids:
+                            sess.messages.append(
+                                {
+                                    "role": "tool",
+                                    "tool_call_id": cid,
+                                    "content": json.dumps(
+                                        {
+                                            "paused_for_human_takeover": True,
+                                            "message": "用户主动接管了浏览器窗口，AI 已暂停。待用户交还控制权后请先调用 snapshot_page 确认最新页面状态。",
+                                        },
+                                        ensure_ascii=False,
+                                    ),
+                                }
+                            )
+                            answered_ids.add(cid)
+                    paused_for_confirm = True
+                    yield _sse(self._build_takeover_confirm_event(sess, mode=mode, model=model))
+                    return True
                 if ev_flag.is_set():
                     raise AgentError("已手动停止当前任务")
 
@@ -2353,6 +2579,24 @@ class AgentOrchestrator:
                 if gate_kind is not None:
                     remaining = [s["tc"] for s in parsed_specs[pos:]]
                     confirm_id = f"cfm_{uuid.uuid4().hex[:10]}"
+
+                    if gate_kind == "takeover":
+                        tk_pid = str(parsed_args.get("profile_id") or (target_pids[0] if target_pids else "")).strip()
+                        tk_reason = str(parsed_args.get("reason") or "页面需要人工操作（如验证码、扫码登录或二次验证）").strip()
+                        tk_instr = str(parsed_args.get("instructions") or "").strip()
+                        paused_for_confirm = True
+                        yield _sse(
+                            self._build_takeover_confirm_event(
+                                sess,
+                                mode=mode,
+                                model=model,
+                                profile_id=tk_pid,
+                                reason=tk_reason,
+                                instructions=tk_instr,
+                                remaining_calls=remaining,
+                            )
+                        )
+                        return True
 
                     if gate_kind == "picker":
                         cand_ids = target_pids
@@ -2500,6 +2744,9 @@ class AgentOrchestrator:
                             "tool": w_spec["tool"],
                             "title": w_title,
                             "detail": w_detail,
+                            "args_preview": self._safe_args_preview(w_spec["args"]),
+                            "round": round_num,
+                            "max_rounds": max_rounds,
                             "profile": w_pub_prof,
                             "profiles": w_target_profs,
                         }
@@ -2522,7 +2769,11 @@ class AgentOrchestrator:
                             "card": None,
                         }
                     try:
-                        run_args = {**m["args"], "_cancel_event": ev_flag} if m["tool"] == "run_browser_steps" else m["args"]
+                        run_args = (
+                            {**m["args"], "_cancel_event": ev_flag}
+                            if m["tool"] in ("run_browser_steps", "batch_dispatch_windows")
+                            else m["args"]
+                        )
                         out = execute_agent_tool(m["tool"], run_args)
                         return {
                             "w_idx": w_idx,
@@ -2559,6 +2810,11 @@ class AgentOrchestrator:
                             "ok": single_out["ok"],
                             "title": m0["title"],
                             "summary": single_out["summary"],
+                            "error_detail": (
+                                str(single_out["result"].get("error") or "")
+                                if (not single_out["ok"] and isinstance(single_out.get("result"), dict))
+                                else ""
+                            ),
                             "profile": single_out.get("profile") or m0["public_prof"],
                             "preview_image": single_out["preview_image"],
                             "window_frames": single_out["window_frames"],
@@ -2588,6 +2844,11 @@ class AgentOrchestrator:
                                     "ok": item_out["ok"],
                                     "title": mw["title"],
                                     "summary": item_out["summary"],
+                                    "error_detail": (
+                                        str(item_out["result"].get("error") or "")
+                                        if (not item_out["ok"] and isinstance(item_out.get("result"), dict))
+                                        else ""
+                                    ),
                                     "profile": item_out.get("profile") or mw["public_prof"],
                                     "preview_image": item_out["preview_image"],
                                     "window_frames": item_out["window_frames"],
@@ -2654,6 +2915,29 @@ class AgentOrchestrator:
                     db.log("agent.tool", m["prof"]["id"] if m["prof"] else None, {"tool": m["tool"], "ok": out_i["ok"]})
 
                 pos += len(wave_meta)
+
+                if sess.pause_event.is_set():
+                    sess.pause_event.clear()
+                    for rem_spec in parsed_specs[pos:]:
+                        cid = rem_spec["call_id"]
+                        if cid not in answered_ids:
+                            sess.messages.append(
+                                {
+                                    "role": "tool",
+                                    "tool_call_id": cid,
+                                    "content": json.dumps(
+                                        {
+                                            "paused_for_human_takeover": True,
+                                            "message": "用户主动接管了浏览器窗口，AI 已暂停。待用户交还控制权后请先调用 snapshot_page 确认最新页面状态。",
+                                        },
+                                        ensure_ascii=False,
+                                    ),
+                                }
+                            )
+                            answered_ids.add(cid)
+                    paused_for_confirm = True
+                    yield _sse(self._build_takeover_confirm_event(sess, mode=mode, model=model))
+                    return True
 
             return False
         finally:

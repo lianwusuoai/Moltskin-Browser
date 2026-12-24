@@ -90,6 +90,26 @@ AGENT_TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "request_human_takeover",
+            "description": (
+                "当页面出现验证码（CAPTCHA / Cloudflare / 滑块）、扫码登录、手机 2FA 确认、风控拦截或需要人工登录/支付核验时，"
+                "立即调用此工具暂停自动化，向用户弹出「需要人工接管」卡片并提供一键打开接管大屏按钮。"
+                "用户完成人工操作并点击「交还 AI 继续」后，对话会自动从当前断点恢复，你再调用 snapshot_page 确认最新页面继续执行。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "profile_id": {"type": "string", "description": "需要用户接管的运行中窗口 ID"},
+                    "reason": {"type": "string", "description": "简短原因（如：检测到 Cloudflare 人机验证 / 需要微信扫码登录 / 需要手机 2FA 确认）"},
+                    "instructions": {"type": "string", "description": "给用户的明确操作指引，完成后点「交还 AI 继续」即可"},
+                },
+                "required": ["profile_id", "reason"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "read_window_memory",
             "description": "读取指定浏览器窗口的独立持久记忆（包括该账号的人设定位 persona、标准作业流程 sop_playbook、记忆事实库 facts、上次访问网址及最近操作历史 recent）。",
             "parameters": {

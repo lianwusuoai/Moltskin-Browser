@@ -390,6 +390,10 @@ async function loadSavedAgentThread(threadId) {
     agentState.sessionId = data.id;
     agentState.title = data.title || "新对话";
     agentState.pinnedIds = Array.isArray(data.scope_profiles) ? data.scope_profiles : [];
+    agentState.pendingTakeover = null;
+    agentState.pausedForTakeoverPid = "";
+    agentState.queuedPrompt = "";
+    if (typeof window.renderAgentQueueBar === "function") window.renderAgentQueueBar();
     syncAgentModeUI();
     renderPinnedWindowChips();
     const timeline = $("agentTimeline");
@@ -459,9 +463,29 @@ async function loadAgentConfig() {
   } catch (_) { /* ignore on offline */ }
 }
 
+function setAgentFocusMode(next) {
+  const enable = Boolean(next);
+  if (enable && !agentState.open) {
+    toggleSideAgent(true, { userInitiated: true });
+  }
+  agentState.focus = enable;
+  if (enable) {
+    agentState.wide = false;
+    $("agentDock")?.classList.remove("wide");
+    $("agentWideBtn")?.classList.remove("active");
+  }
+  $("agentDock")?.classList.toggle("focus", enable);
+  $("agentFocusBtn")?.classList.toggle("active", enable);
+  if (enable && !agentState.windowFrames.size && typeof recallRunningWindowsToMonitor === "function") {
+    recallRunningWindowsToMonitor({ silent: true });
+  }
+}
+window.setAgentFocusMode = setAgentFocusMode;
+
 function toggleSideAgent(forceOpen, opts = {}) {
   const next = typeof forceOpen === "boolean" ? forceOpen : !agentState.open;
   if (!next && threadHistory.matches(":popover-open")) threadHistory.hidePopover();
+  if (!next && agentState.focus) setAgentFocusMode(false);
   agentState.open = next;
   if (opts.userInitiated && location.hostname !== "panel.test") {
     try { localStorage.setItem("moltskin.agentClosed", next ? "0" : "1"); } catch (_) {}
@@ -495,7 +519,20 @@ if ($("helpCopyMcpBtn")) $("helpCopyMcpBtn").onclick = async () => {
 };
 $("agentEdgeHandle").onclick = () => toggleSideAgent(true, { userInitiated: true });
 $("agentCollapseBtn").onclick = () => toggleSideAgent(false, { userInitiated: true });
+if ($("agentFocusBtn")) {
+  $("agentFocusBtn").onclick = () => setAgentFocusMode(!agentState.focus);
+}
+if ($("agentShowMonitorBtn")) {
+  $("agentShowMonitorBtn").onclick = () => {
+    if ($("agentLiveMonitor").hidden) {
+      recallRunningWindowsToMonitor();
+    } else {
+      $("agentHideMonitorBtn").onclick();
+    }
+  };
+}
 $("agentWideBtn").onclick = () => {
+  if (agentState.focus) setAgentFocusMode(false);
   agentState.wide = !agentState.wide;
   $("agentDock").classList.toggle("wide", agentState.wide);
   $("agentWideBtn").classList.toggle("active", agentState.wide);
@@ -513,6 +550,7 @@ $("agentHideMonitorBtn").onclick = () => {
   if ($("agentMonitorTabs")) $("agentMonitorTabs").dataset.sig = "";
   if ($("agentMonitorGrid")) $("agentMonitorGrid").dataset.sig = "";
   $("agentLiveMonitor").hidden = true;
+  syncAgentMonitorChrome();
 };
 $("agentMonitorSingleStage").title = "点击打开内嵌实时操控视口（可直接点击、输入、扫码）";
 $("agentMonitorSingleStage").onclick = () => {
@@ -520,20 +558,42 @@ $("agentMonitorSingleStage").onclick = () => {
   if (pid && pid !== "default") openLiveViewport(pid);
 };
 
+function _agentMaxDockWidth() {
+  return Math.min(1080, Math.max(720, window.innerWidth - 320));
+}
+function _persistAgentDockWidth(w) {
+  if (location.hostname === "panel.test") return;
+  try { localStorage.setItem("moltskin.agentWidth", String(Math.round(w))); } catch (_) {}
+}
+(function _restoreAgentDockWidth() {
+  if (location.hostname === "panel.test") return;
+  try {
+    const saved = Number(localStorage.getItem("moltskin.agentWidth"));
+    if (Number.isFinite(saved) && saved >= 360) {
+      const clamped = Math.max(360, Math.min(_agentMaxDockWidth(), saved));
+      document.documentElement.style.setProperty("--agent-w", Math.round(clamped) + "px");
+    }
+  } catch (_) {}
+})();
+
 // Drag / double-click / keyboard resize for Side Agent width
 $("agentResizeGrip").addEventListener("mousedown", (e) => {
   e.preventDefault();
+  if (agentState.focus) setAgentFocusMode(false);
   agentState.wide = false;
   $("agentDock").classList.remove("wide");
   $("agentWideBtn").classList.remove("active");
   document.body.style.userSelect = "none";
+  let lastW = $("agentDock").getBoundingClientRect().width || 440;
   const onMove = (ev) => {
     const isRtl = document.documentElement.dir === "rtl";
-    const w = Math.max(360, Math.min(720, isRtl ? ev.clientX : window.innerWidth - ev.clientX));
+    const w = Math.max(360, Math.min(_agentMaxDockWidth(), isRtl ? ev.clientX : window.innerWidth - ev.clientX));
+    lastW = w;
     document.documentElement.style.setProperty("--agent-w", w + "px");
   };
   const onUp = () => {
     document.body.style.userSelect = "";
+    _persistAgentDockWidth(lastW);
     window.removeEventListener("mousemove", onMove);
     window.removeEventListener("mouseup", onUp);
   };
@@ -541,22 +601,26 @@ $("agentResizeGrip").addEventListener("mousedown", (e) => {
   window.addEventListener("mouseup", onUp);
 });
 $("agentResizeGrip").addEventListener("dblclick", () => {
+  if (agentState.focus) setAgentFocusMode(false);
   agentState.wide = false;
   $("agentDock").classList.remove("wide");
   $("agentWideBtn").classList.remove("active");
   document.documentElement.style.setProperty("--agent-w", "440px");
+  _persistAgentDockWidth(440);
 });
 $("agentResizeGrip").addEventListener("keydown", (e) => {
   if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
   e.preventDefault();
+  if (agentState.focus) setAgentFocusMode(false);
   agentState.wide = false;
   $("agentDock").classList.remove("wide");
   $("agentWideBtn").classList.remove("active");
   const cur = $("agentDock").getBoundingClientRect().width || 440;
   const isRtl = document.documentElement.dir === "rtl";
   const grow = isRtl ? e.key === "ArrowRight" : e.key === "ArrowLeft";
-  const next = Math.max(360, Math.min(720, cur + (grow ? 24 : -24)));
+  const next = Math.max(360, Math.min(_agentMaxDockWidth(), cur + (grow ? 24 : -24)));
   document.documentElement.style.setProperty("--agent-w", Math.round(next) + "px");
+  _persistAgentDockWidth(next);
 });
 
 document.addEventListener("keydown", (e) => {
@@ -840,6 +904,10 @@ $("agentResetBtn").onclick = async () => {
   agentState.attachedMedia = [];
   if (typeof renderPinnedWindowChips === "function") renderPinnedWindowChips();
   agentState.awaitingConfirmPids.clear();
+  agentState.pendingTakeover = null;
+  agentState.pausedForTakeoverPid = "";
+  agentState.queuedPrompt = "";
+  if (typeof window.renderAgentQueueBar === "function") window.renderAgentQueueBar();
   agentState.windowFrames.clear();
   agentState.activeMonitorPid = "";
   agentState.userChoseSingle = false;

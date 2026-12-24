@@ -344,13 +344,19 @@ def _tool_batch_launch_profiles(args: dict[str, Any]) -> dict[str, Any]:
 def _tool_batch_dispatch_windows(args: dict[str, Any]) -> dict[str, Any]:
     tasks = [t for t in (args.get("tasks") or []) if isinstance(t, dict) and t.get("profile_id")]
     layout = str(args.get("arrange_layout") or "none")
+    cancel_ev = args.get("_cancel_event")
     try:
         batch_mode = parse_request_input_mode(args, default="auto")
     except ValueError as exc:
         raise AgentError(str(exc)) from exc
 
+    def _is_cancelled() -> bool:
+        return bool(cancel_ev is not None and cancel_ev.is_set())
+
     # Ensure target windows are launched quietly in background first
     for t in tasks[:10]:
+        if _is_cancelled():
+            break
         pid = str(t["profile_id"])
         prof = _hook("_profile_brief", _profile_brief)(pid)
         if prof and prof["status"] != "running":
@@ -358,7 +364,7 @@ def _tool_batch_dispatch_windows(args: dict[str, Any]) -> dict[str, Any]:
     if layout not in ("grid", "horizontal", "cascade"):
         launcher.activate_panel_window_fast()
 
-    if layout in ("grid", "horizontal", "cascade"):
+    if not _is_cancelled() and layout in ("grid", "horizontal", "cascade"):
         desktop_targets = []
         for t in tasks[:10]:
             b = _hook("_profile_brief", _profile_brief)(str(t["profile_id"]))
@@ -372,28 +378,40 @@ def _tool_batch_dispatch_windows(args: dict[str, Any]) -> dict[str, Any]:
         prof = _hook("_profile_brief", _profile_brief)(pid)
         if not prof:
             return {"profile_id": pid, "ok": False, "error": "窗口不存在"}
+        if _is_cancelled():
+            return {"profile_id": pid, "seq": prof["seq"], "name": prof["name"], "ok": False, "cancelled": True, "error": "任务已停止或已切换人工接管"}
         steps_done: list[str] = []
         last_u: str | None = None
         try:
             pdir = _hook("_running_profile_dir", _running_profile_dir)(pid)
             live_view.live_manager.ensure_passive_ready(pid, pdir, wait_client_ms=140)
             if task.get("url"):
+                if _is_cancelled():
+                    return {"profile_id": pid, "seq": prof["seq"], "name": prof["name"], "ok": False, "cancelled": True, "error": "任务已停止或已切换人工接管"}
                 u = _validate_agent_navigation_url(str(task["url"]))
-                cdp.navigate(pdir, u, wait_until="domcontentloaded", timeout=20.0)
+                nav_res = cdp.navigate(pdir, u, wait_until="domcontentloaded", timeout=20.0)
+                if nav_res.get("target_id"):
+                    live_view.live_manager.sync_active_target(pid, str(nav_res["target_id"]))
                 time.sleep(0.3)
                 last_u = u
                 steps_done.append(f"打开 {u}")
             if task.get("autofill"):
+                if _is_cancelled():
+                    return {"profile_id": pid, "seq": prof["seq"], "name": prof["name"], "ok": False, "cancelled": True, "error": "任务已停止或已切换人工接管"}
                 af = vault.autofill_primary_profile(pid, str(pdir), speed=1.2)
                 steps_done.append("填入 " + "/".join(af.get("filled_fields") or ["账密"]))
             task_mode = parse_request_input_mode(task, default=batch_mode)
             if task.get("click_selector"):
+                if _is_cancelled():
+                    return {"profile_id": pid, "seq": prof["seq"], "name": prof["name"], "ok": False, "cancelled": True, "error": "任务已停止或已切换人工接管"}
                 csel = str(task["click_selector"]).strip()
                 click_res = cdp.click(pdir, selector=csel, humanize_input=task_mode, speed=1.1)
                 used_human = bool(click_res.get("humanized", True))
                 time.sleep(0.25 if used_human else 0.05)
                 steps_done.append(f"{'拟人' if used_human else '快速'}点击 {csel}")
             if task.get("text"):
+                if _is_cancelled():
+                    return {"profile_id": pid, "seq": prof["seq"], "name": prof["name"], "ok": False, "cancelled": True, "error": "任务已停止或已切换人工接管"}
                 txt = str(task["text"])
                 type_res = social_accounts.paste_as_human_typing(
                     str(pdir),
@@ -407,10 +425,14 @@ def _tool_batch_dispatch_windows(args: dict[str, Any]) -> dict[str, Any]:
                 used_human = bool(type_res.get("humanized", True))
                 steps_done.append(f"{'拟人' if used_human else '快速'}输入「{txt[:28]}{'…' if len(txt) > 28 else ''}」")
             if task.get("scroll_y") is not None:
+                if _is_cancelled():
+                    return {"profile_id": pid, "seq": prof["seq"], "name": prof["name"], "ok": False, "cancelled": True, "error": "任务已停止或已切换人工接管"}
                 dy = float(task["scroll_y"])
                 cdp.scroll(pdir, delta_y=dy, humanize_input=task_mode, speed=1.15)
                 steps_done.append(f"滑动 {int(dy)}px")
             if task.get("key"):
+                if _is_cancelled():
+                    return {"profile_id": pid, "seq": prof["seq"], "name": prof["name"], "ok": False, "cancelled": True, "error": "任务已停止或已切换人工接管"}
                 k_val = str(task["key"])
                 cdp.press_key(pdir, k_val, humanize_input=task_mode, speed=1.15)
                 steps_done.append(f"按键 {k_val}")

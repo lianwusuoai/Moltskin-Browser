@@ -1,10 +1,70 @@
 /* Side Agent stream & boot: SSE consumer, prompt dispatch, drop zone & startup initialization. */
+function renderAgentQueueBar() {
+  const bar = $("agentQueueBar");
+  if (!bar) return;
+  const q = String(agentState.queuedPrompt || "").trim();
+  if (!q) {
+    bar.hidden = true;
+    bar.innerHTML = "";
+    return;
+  }
+  bar.hidden = false;
+  bar.innerHTML = `
+    <span class="agent-queue-tag">已排队</span>
+    <span class="agent-queue-text" title="${esc(q)}">${esc(q)}</span>
+    <button type="button" class="agent-queue-btn" data-queue-now="1" title="立刻中止当前回复并改发此指令">立即改发</button>
+    <button type="button" class="agent-queue-cancel" data-queue-cancel="1" title="取消排队指令" aria-label="取消排队指令"><svg class="i"><use href="#i-x"/></svg></button>`;
+  bar.querySelector("[data-queue-now]")?.addEventListener("click", async () => {
+    const nextQ = String(agentState.queuedPrompt || "").trim();
+    agentState.queuedPrompt = "";
+    renderAgentQueueBar();
+    if (!nextQ) return;
+    if (agentState.streaming) await stopAgentStream();
+    setTimeout(() => sendAgentPrompt(nextQ), 40);
+  });
+  bar.querySelector("[data-queue-cancel]")?.addEventListener("click", () => {
+    agentState.queuedPrompt = "";
+    renderAgentQueueBar();
+  });
+}
+window.renderAgentQueueBar = renderAgentQueueBar;
+
+function _attachStepDetailDrawer(stepEl, detailText) {
+  if (!stepEl || !detailText) return;
+  let pre = stepEl.querySelector(".agent-step-detail-pre");
+  if (!pre) {
+    pre = document.createElement("pre");
+    pre.className = "agent-step-detail-pre";
+    pre.hidden = true;
+    stepEl.appendChild(pre);
+  }
+  pre.textContent = pre.textContent ? `${pre.textContent}\n\n${detailText}` : detailText;
+  stepEl.classList.add("has-detail");
+  const headBtn = stepEl.querySelector(".agent-step-head-btn");
+  if (headBtn && !headBtn.querySelector(".agent-step-caret")) {
+    const caret = document.createElement("span");
+    caret.className = "agent-step-caret";
+    caret.textContent = "▸";
+    caret.setAttribute("aria-hidden", "true");
+    headBtn.appendChild(caret);
+  }
+  if (headBtn && !headBtn.dataset.boundDetail) {
+    headBtn.dataset.boundDetail = "1";
+    headBtn.onclick = () => {
+      const nextOpen = pre.hidden;
+      pre.hidden = !nextOpen;
+      stepEl.classList.toggle("is-expanded", nextOpen);
+    };
+  }
+}
+
 async function consumeAgentSSE(path, payload, botContainer) {
   if (agentState.turnAiPids) agentState.turnAiPids.clear();
   setAgentStreaming(true);
   const ctrl = new AbortController();
   agentState.abortCtrl = ctrl;
   let aborted = false;
+  let awaitingConfirm = false;
 
   let reasoningEl = null;
   let textEl = null;
@@ -80,12 +140,23 @@ async function consumeAgentSSE(path, payload, botContainer) {
         markAiStepStart(ev.call_id, ev.tool, ev.profile, ev.profiles, ev.title || "");
         const step = document.createElement("div");
         step.className = "agent-step";
+        const roundBadge = Number(ev.round) > 0 && Number(ev.max_rounds) > 0
+          ? `<span class="agent-step-round">R${Number(ev.round)}/${Number(ev.max_rounds)}</span>`
+          : "";
         step.innerHTML = `
           <span class="agent-step-ico"><svg class="agent-spin-svg" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-opacity="0.18" stroke-width="1.8"/><path d="M8 2a6 6 0 0 1 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
           <div class="agent-step-body">
-            <strong>${esc(ev.title || ev.tool)}</strong>
-            ${ev.detail ? `<small>${esc(ev.detail)}</small>` : `<small>执行中…</small>`}
+            <button type="button" class="agent-step-head-btn">
+              ${roundBadge}
+              <strong>${esc(ev.title || ev.tool)}</strong>
+              ${ev.detail ? `<small>${esc(ev.detail)}</small>` : `<small>执行中…</small>`}
+            </button>
           </div>`;
+        if (ev.args_preview && typeof ev.args_preview === "object" && Object.keys(ev.args_preview).length) {
+          try {
+            _attachStepDetailDrawer(step, `参数:\n${JSON.stringify(ev.args_preview, null, 2)}`);
+          } catch (_) {}
+        }
         botContainer.appendChild(step);
         stepEls.set(ev.call_id, step);
       } else if (ev.type === "step_done") {
@@ -93,10 +164,13 @@ async function consumeAgentSSE(path, payload, botContainer) {
         markAiStepDone(ev.call_id);
         const step = stepEls.get(ev.call_id);
         if (step) {
-          step.className = "agent-step " + (ev.ok ? "ok" : "err");
+          step.classList.add(ev.ok ? "ok" : "err");
           step.querySelector(".agent-step-ico").innerHTML = agentStepIcon(ev.ok ? "ok" : "err");
           const sub = step.querySelector("small");
           if (sub) sub.textContent = agentStepSummary(ev);
+          if (!ev.ok && ev.error_detail) {
+            _attachStepDetailDrawer(step, `错误详情:\n${String(ev.error_detail)}`);
+          }
         }
         if (ev.tool === "stop_profile" && ev.profile?.id) {
           if (typeof stopProfileAiActing === "function") stopProfileAiActing(ev.profile.id);
@@ -158,9 +232,18 @@ async function consumeAgentSSE(path, payload, botContainer) {
         }
       } else if (ev.type === "confirm_required") {
         hasVisibleOutput = true;
+        awaitingConfirm = true;
         resetTextSegment();
         const gateProfs = Array.isArray(ev.profiles) && ev.profiles.length ? ev.profiles : (ev.profile ? [ev.profile] : []);
-        agentState.awaitingConfirmPids = new Set(gateProfs.map((p) => p?.id).filter(Boolean));
+        if (ev.confirm_kind === "takeover") {
+          agentState.pausedForTakeoverPid = gateProfs[0]?.id || "";
+          agentState.awaitingConfirmPids.clear();
+  agentState.pendingTakeover = null;
+  agentState.pausedForTakeoverPid = "";
+  syncAgentMonitorChrome();
+        } else {
+          agentState.awaitingConfirmPids = new Set(gateProfs.map((p) => p?.id).filter(Boolean));
+        }
         if (Array.isArray(ev.window_frames) && ev.window_frames.length) {
           for (const wf of ev.window_frames) {
             if (wf.preview_image) upsertMonitorFrame(wf.profile, wf.preview_image);
@@ -181,7 +264,14 @@ async function consumeAgentSSE(path, payload, botContainer) {
         botContainer.appendChild(buildInteractiveConfirmCard(ev, botContainer));
       } else if (ev.type === "confirm_resolved") {
         agentState.awaitingConfirmPids.clear();
+  agentState.pendingTakeover = null;
+  agentState.pausedForTakeoverPid = "";
+  syncAgentMonitorChrome();
+        agentState.pendingTakeover = null;
+        agentState.pausedForTakeoverPid = "";
         syncAgentMonitorChrome();
+      } else if (ev.type === "done") {
+        if (ev.awaiting_confirm) awaitingConfirm = true;
       } else if (ev.type === "notice") {
         hasVisibleOutput = true;
         resetTextSegment();
@@ -244,7 +334,7 @@ async function consumeAgentSSE(path, payload, botContainer) {
   } finally {
     for (const [, step] of stepEls) {
       if (!step.classList.contains("ok") && !step.classList.contains("err")) {
-        step.className = "agent-step err";
+        step.classList.add("err");
         const ico = step.querySelector(".agent-step-ico");
         if (ico) ico.innerHTML = agentStepIcon("err");
         const sub = step.querySelector("small");
@@ -255,6 +345,14 @@ async function consumeAgentSSE(path, payload, botContainer) {
       agentState.abortCtrl = null;
       setAgentStreaming(false);
       clearAllAiActing(aborted ? 0 : 650);
+      if (!aborted && !awaitingConfirm && agentState.queuedPrompt) {
+        const nextQueued = String(agentState.queuedPrompt).trim();
+        agentState.queuedPrompt = "";
+        renderAgentQueueBar();
+        if (nextQueued) {
+          setTimeout(() => sendAgentPrompt(nextQueued), 60);
+        }
+      }
     }
     scrollAgentBottom();
   }
@@ -268,6 +366,7 @@ function syncAgentComposerInputState() {
     inp.value.trim() || agentState.attachedMedia.length || agentState.attachedEndpoints.length
   );
   box.classList.toggle("has-text", hasPayload);
+  if (typeof syncComposerActionButtons === "function") syncComposerActionButtons();
   if (!CSS.supports("field-sizing", "content")) {
     inp.style.height = "auto";
     inp.style.height = Math.min(152, Math.max(46, inp.scrollHeight)) + "px";
@@ -276,8 +375,18 @@ function syncAgentComposerInputState() {
 
 async function sendAgentPrompt(customText) {
   if (voiceState.recording) stopVoiceDictation();
-  if (agentState.streaming) return;
   let text = (typeof customText === "string" ? customText : $("agentInput").value).trim();
+  if (agentState.streaming) {
+    if (!text) return;
+    agentState.queuedPrompt = text;
+    if (typeof customText !== "string") {
+      $("agentInput").value = "";
+      syncAgentComposerInputState();
+    }
+    renderAgentQueueBar();
+    toast("已排队，当前轮次完成后自动发送");
+    return;
+  }
   const sentEndpoints = [...agentState.attachedEndpoints];
   const sentMedia = [...agentState.attachedMedia];
   if (!text && sentMedia.length) {
@@ -299,6 +408,9 @@ async function sendAgentPrompt(customText) {
     renderPinnedWindowChips();
   }
   agentState.awaitingConfirmPids.clear();
+  agentState.pendingTakeover = null;
+  agentState.pausedForTakeoverPid = "";
+  syncAgentMonitorChrome();
   // Supersede any unresolved confirmation cards so stale Cmd/Ctrl+Enter listeners never fire.
   document.querySelectorAll("#agentTimeline .agent-confirm-card").forEach((c) => {
     if (!c.dataset.resolved) {

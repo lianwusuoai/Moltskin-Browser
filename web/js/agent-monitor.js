@@ -291,7 +291,7 @@ function _ensureCursorEl(layerEl) {
   return cur;
 }
 
-function _stagePercentForCover(stageEl, x, y, vw, vh) {
+function _stagePercentForContain(stageEl, x, y, vw, vh) {
   const sw = stageEl?.clientWidth || 0;
   const sh = stageEl?.clientHeight || 0;
   const fw = Math.max(1, Number(vw) || 1280);
@@ -306,14 +306,17 @@ function _stagePercentForCover(stageEl, x, y, vw, vh) {
   const arFrame = fw / fh;
   let pxX, pxY;
   if (arFrame >= arStage) {
+    // Fit width, letterboxed vertically (centered)
+    const rh = sw / arFrame;
+    const offY = (sh - rh) * 0.5;
+    pxX = (x / fw) * sw;
+    pxY = offY + (y / fh) * rh;
+  } else {
+    // Fit height, pillarboxed horizontally (centered)
     const rw = sh * arFrame;
     const offX = (sw - rw) * 0.5;
     pxX = offX + (x / fw) * rw;
     pxY = (y / fh) * sh;
-  } else {
-    const rh = sw / arFrame;
-    pxX = (x / fw) * sw;
-    pxY = (y / fh) * rh; // object-position: top center
   }
   return {
     leftPct: Math.max(1, Math.min(98, (pxX / sw) * 100)),
@@ -348,7 +351,7 @@ function _applyAiCursorToLayer(layerEl, stageEl, msg, mode = "cover", pid = "") 
     leftStyle = `${px.toFixed(1)}px`;
     topStyle = `${py.toFixed(1)}px`;
   } else {
-    const { leftPct, topPct } = _stagePercentForCover(stageEl, msg.x, msg.y, msg.vw, msg.vh);
+    const { leftPct, topPct } = _stagePercentForContain(stageEl, msg.x, msg.y, msg.vw, msg.vh);
     leftStyle = `${leftPct.toFixed(2)}%`;
     topStyle = `${topPct.toFixed(2)}%`;
     const flipAt = stageEl.clientWidth && stageEl.clientWidth < 280 ? 52 : 74;
@@ -446,20 +449,7 @@ function _applyMonitorFrameUrl(pid, imgUrl) {
   }
 }
 
-function _armMonitorStreamIdle(pid, ms = 45000) {
-  const st = agentMonitorStreams.get(pid);
-  if (!st) return;
-  clearTimeout(st.idleTimer);
-  st.idleTimer = setTimeout(() => {
-    if (isProfileAiActing(pid)) {
-      _armMonitorStreamIdle(pid, 30000);
-      return;
-    }
-    teardownMonitorStream(pid);
-  }, ms);
-}
-
-function teardownMonitorStream(pid) {
+function teardownMonitorStream(pid, opts = {}) {
   const st = agentMonitorStreams.get(pid);
   if (!st) return;
   clearTimeout(st.retryTimer);
@@ -479,7 +469,68 @@ function teardownMonitorStream(pid) {
     try { URL.revokeObjectURL(st.objUrl); } catch (_) {}
     st.objUrl = "";
   }
-  agentMonitorStreams.delete(pid);
+  if (opts.keepMeta && agentState.windowFrames.has(pid)) {
+    st.connecting = false;
+    st.status = "paused";
+  } else {
+    agentMonitorStreams.delete(pid);
+  }
+  syncAgentMonitorChrome();
+}
+
+function _armMonitorStreamIdle(pid, ms = 45000) {
+  const st = agentMonitorStreams.get(pid);
+  if (!st) return;
+  clearTimeout(st.idleTimer);
+  st.idleTimer = setTimeout(() => {
+    if (isProfileAiActing(pid)) {
+      _armMonitorStreamIdle(pid, 30000);
+      return;
+    }
+    teardownMonitorStream(pid, { keepMeta: true });
+  }, ms);
+}
+
+function _hasAnyLiveMonitorStream() {
+  for (const [pid] of agentState.windowFrames) {
+    const st = agentMonitorStreams.get(pid);
+    if (st && st.ws && st.ws.readyState === WebSocket.OPEN) return true;
+  }
+  return false;
+}
+
+function _updateMonitorUrlMeta(pid, url, tabCount) {
+  const frame = agentState.windowFrames.get(pid);
+  if (frame) {
+    if (url) frame.url = url;
+    if (typeof tabCount === "number" && tabCount > 0) frame.tabCount = tabCount;
+  }
+  const bar = $("agentMonitorUrlBar");
+  if (bar && !$("agentMonitorSingle").hidden && agentState.activeMonitorPid === pid) {
+    _renderSingleMonitorUrlBar(pid);
+  }
+}
+
+function _renderSingleMonitorUrlBar(pid) {
+  const bar = $("agentMonitorUrlBar");
+  if (!bar) return;
+  const frame = agentState.windowFrames.get(pid);
+  const rawUrl = String(frame?.url || "").trim();
+  const tabCount = Number(frame?.tabCount || 0);
+  if (!rawUrl || rawUrl === "about:blank" || /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/workbench\//i.test(rawUrl)) {
+    bar.hidden = !tabCount;
+    if (tabCount) {
+      bar.innerHTML = `<span class="mon-url-text">Moltskin 起始页</span><span class="mon-tab-badge">${tabCount} 页</span>`;
+    }
+    return;
+  }
+  bar.hidden = false;
+  let hostLabel = rawUrl;
+  try {
+    const u = new URL(rawUrl);
+    hostLabel = u.host + (u.pathname && u.pathname !== "/" ? u.pathname : "");
+  } catch (_) {}
+  bar.innerHTML = `<span class="mon-url-text" title="${esc(rawUrl)}">${esc(hostLabel.slice(0, 72))}</span>${tabCount > 1 ? `<span class="mon-tab-badge">${tabCount} 页</span>` : ""}`;
 }
 
 async function ensureMonitorLiveStream(pid) {
@@ -490,11 +541,13 @@ async function ensureMonitorLiveStream(pid) {
     return;
   }
   if (!st) {
-    st = { ws: null, connecting: false, retryTimer: null, idleTimer: null, objUrl: "", prevObjUrl: "", vw: 1280, vh: 800, lastCursor: null };
+    st = { ws: null, connecting: false, status: "connecting", retryTimer: null, idleTimer: null, objUrl: "", prevObjUrl: "", vw: 1280, vh: 800, lastCursor: null };
     agentMonitorStreams.set(pid, st);
   }
   st.connecting = true;
+  st.status = "connecting";
   clearTimeout(st.retryTimer);
+  syncAgentMonitorChrome();
   try {
     const sess = await api(`/profiles/${encodeURIComponent(pid)}/live/session`, {
       method: "POST",
@@ -502,12 +555,19 @@ async function ensureMonitorLiveStream(pid) {
     });
     const curSt = agentMonitorStreams.get(pid);
     if (!curSt) return;
+    if (sess?.url || Array.isArray(sess?.tabs)) {
+      _updateMonitorUrlMeta(pid, sess.url || "", Array.isArray(sess.tabs) ? sess.tabs.length : 0);
+    }
     const ws = new WebSocket(sess.ws_url);
     ws.binaryType = "arraybuffer";
     curSt.ws = ws;
     curSt.connecting = false;
     _armMonitorStreamIdle(pid, 55000);
 
+    ws.onopen = () => {
+      curSt.status = "live";
+      syncAgentMonitorChrome();
+    };
     ws.onmessage = (ev) => {
       if (ev.data instanceof ArrayBuffer) {
         const buf = ev.data;
@@ -520,6 +580,7 @@ async function ensureMonitorLiveStream(pid) {
             curSt.vw = hdr.w;
             curSt.vh = hdr.h;
           }
+          if (hdr.url) _updateMonitorUrlMeta(pid, hdr.url, 0);
         } catch (_) {}
         const blob = new Blob([new Uint8Array(buf, 4 + metaLen)], { type: "image/jpeg" });
         const nextUrl = URL.createObjectURL(blob);
@@ -529,11 +590,14 @@ async function ensureMonitorLiveStream(pid) {
         if (oldPrev) {
           try { URL.revokeObjectURL(oldPrev); } catch (_) {}
         }
+        curSt.status = "live";
         _applyMonitorFrameUrl(pid, nextUrl);
       } else if (typeof ev.data === "string") {
         try {
           const msg = JSON.parse(ev.data);
-          if (msg.type === "cursor") {
+          if (msg.type === "meta") {
+            _updateMonitorUrlMeta(pid, msg.url || "", Array.isArray(msg.tabs) ? msg.tabs.length : 0);
+          } else if (msg.type === "cursor") {
             _handleAiCursorPacket(pid, msg);
           } else if (msg.type === "activity") {
             const holdMs = Math.max(500, Math.min(8000, Number(msg.hold_ms) || 4500));
@@ -547,6 +611,8 @@ async function ensureMonitorLiveStream(pid) {
     };
     ws.onclose = () => {
       if (curSt.ws === ws) curSt.ws = null;
+      curSt.status = "paused";
+      syncAgentMonitorChrome();
       if (isProfileAiActing(pid)) {
         curSt.retryTimer = setTimeout(() => ensureMonitorLiveStream(pid), 450);
       }
@@ -556,10 +622,38 @@ async function ensureMonitorLiveStream(pid) {
     const curSt = agentMonitorStreams.get(pid);
     if (!curSt) return;
     curSt.connecting = false;
+    curSt.status = "paused";
+    syncAgentMonitorChrome();
     if (isProfileAiActing(pid)) {
       curSt.retryTimer = setTimeout(() => ensureMonitorLiveStream(pid), 550);
     }
   }
+}
+
+function recallRunningWindowsToMonitor(opts = {}) {
+  const running = (state.profiles || []).filter((p) => p && p.status === "running");
+  if (!running.length) {
+    if (!opts.silent) toast("当前没有正在运行的浏览器窗口", true);
+    return false;
+  }
+  agentState.monitorHiddenByUser = false;
+  for (const p of running.slice(0, 4)) {
+    if (!agentState.windowFrames.has(p.id)) {
+      agentState.windowFrames.set(p.id, {
+        profile: { ...p, seq: profileSeq(p.id) },
+        preview_image: "",
+      });
+    }
+    ensureMonitorLiveStream(p.id);
+  }
+  if (!agentState.activeMonitorPid || !agentState.windowFrames.has(agentState.activeMonitorPid)) {
+    agentState.activeMonitorPid = running[0].id;
+  }
+  if (agentState.windowFrames.size > 1 && !agentState.userChoseSingle) {
+    agentState.monitorGrid = true;
+  }
+  renderAgentMonitor();
+  return true;
 }
 
 function markAiStepStart(callId, toolName, evProfile, evProfiles, stepTitle = "") {
@@ -746,7 +840,10 @@ function removeWindowFromRightMonitor(profileId) {
 }
 
 function syncRunningWindowsToMonitor() {
-  if (!Array.isArray(state.profiles) || !state.profiles.length) return;
+  if (!Array.isArray(state.profiles) || !state.profiles.length) {
+    syncAgentMonitorChrome();
+    return;
+  }
   if (location.hostname === "panel.test") return;
   const byId = new Map(state.profiles.map((p) => [p.id, p]));
   let changed = false;
@@ -792,6 +889,7 @@ function syncRunningWindowsToMonitor() {
 
   if (!agentState.windowFrames.size) {
     $("agentLiveMonitor").hidden = true;
+    syncAgentMonitorChrome();
     return;
   }
   if (agentState.windowFrames.size === 1) {
@@ -813,12 +911,24 @@ function syncAgentMonitorChrome() {
     window._syncLiveStageAiAura(liveViewState.profileId, 0);
   }
   const wrap = $("agentLiveMonitor");
+  const showMonBtn = $("agentShowMonitorBtn");
+  if (showMonBtn) {
+    const runningCnt = (state.profiles || []).filter((p) => p && p.status === "running").length;
+    const isVis = Boolean(wrap && !wrap.hidden);
+    showMonBtn.classList.toggle("active", isVis);
+    showMonBtn.hidden = runningCnt === 0 && !isVis;
+  }
   if (!wrap || wrap.hidden) return;
   const anyActing = hasAnyAiActing();
   const pill = $("agentLivePill");
   if (pill) {
+    const hasLive = _hasAnyLiveMonitorStream();
+    const isPaused = !anyActing && !hasLive;
     pill.classList.toggle("acting", anyActing);
-    pill.textContent = anyActing ? "AI 操控中" : "实时";
+    pill.classList.toggle("paused", isPaused);
+    pill.textContent = anyActing ? "AI 操控中" : (hasLive ? "实时" : "已暂停");
+    pill.title = isPaused ? "点击重新连接实时画面流" : "";
+    pill.style.cursor = isPaused ? "pointer" : "";
   }
   $("agentMonitorTabs")?.querySelectorAll("[data-mon-pid]").forEach((btn) => {
     const pid = btn.dataset.monPid;
@@ -868,9 +978,16 @@ function renderAgentMonitor() {
     : `${icon("grid2")}同屏 ${entries.length}`;
 
   const tabsBox = $("agentMonitorTabs");
-  const tabsSig = entries.map(([pid, it]) => `${pid}:${it.profile?.seq || ""}:${it.profile?.name || ""}`).join("|");
+  const extraRunning = Math.max(
+    0,
+    (state.profiles || []).filter((p) => p && p.status === "running" && !agentState.windowFrames.has(p.id)).length
+  );
+  const tabsSig = entries.map(([pid, it]) => `${pid}:${it.profile?.seq || ""}:${it.profile?.name || ""}`).join("|") + `|+${extraRunning}`;
   if (tabsBox.dataset.sig !== tabsSig) {
     tabsBox.dataset.sig = tabsSig;
+    const extraPillHtml = extraRunning > 0
+      ? `<span class="mon-extra-pill" title="另有 ${extraRunning} 个运行中窗口未展开预览">+${extraRunning} 窗</span>`
+      : "";
     tabsBox.innerHTML = entries.map(([pid, item]) => {
       const p = item.profile || {};
       const name = String(p.name || pid);
@@ -879,7 +996,7 @@ function renderAgentMonitor() {
         <i class="agent-monitor-dot"></i><span>${esc(tag)}</span>
         <button type="button" class="mon-tab-close" data-mon-close="${esc(pid)}" title="关闭此窗口画面" aria-label="关闭此窗口画面"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>`;
-    }).join("");
+    }).join("") + extraPillHtml;
     tabsBox.querySelectorAll("[data-mon-pid]").forEach((btn) => {
       btn.onclick = (e) => {
         const closeBtn = e.target.closest("[data-mon-close]");
@@ -994,9 +1111,17 @@ function renderAgentMonitor() {
     if (lcSingle && ((Date.now() - (lcSingle.ts || 0)) < 15000 || isProfileAiActing(agentState.activeMonitorPid))) {
       _applyAiCursorToLayer($("agentSingleCursorLayer"), $("agentMonitorSingleStage"), lcSingle, "cover", agentState.activeMonitorPid);
     }
+    _renderSingleMonitorUrlBar(agentState.activeMonitorPid);
   }
   syncAgentMonitorChrome();
 }
+
+$("agentLivePill")?.addEventListener("click", () => {
+  if (!$("agentLivePill")?.classList.contains("paused")) return;
+  for (const [pid] of agentState.windowFrames) {
+    ensureMonitorLiveStream(pid);
+  }
+});
 
 $("agentMonitorGridBtn").onclick = () => {
   agentState.monitorGrid = !agentState.monitorGrid;

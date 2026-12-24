@@ -172,6 +172,8 @@ def describe_tool_call(tool_name: str, args: dict[str, Any]) -> tuple[str, str, 
         return ("检索浏览器环境列表", f"筛选条件：{q}", None)
     if tool_name == "ask_account_choice":
         return ("请求用户选择目标账号窗口", str(args.get("question") or ""), prof)
+    if tool_name == "request_human_takeover":
+        return (f"请求人工接管 · {p_tag}" if p_tag else "请求人工接管窗口", str(args.get("reason") or "")[:96], prof)
     if tool_name == "load_skill":
         return ("加载技能手册", str(args.get("name") or ""), None)
     if tool_name == "search_scrape_endpoints":
@@ -307,9 +309,11 @@ def _needs_confirmation(
     args: dict[str, Any],
     approved_profiles_in_turn: set[str],
 ) -> str | None:
-    """Return `'picker'`, `'publish'`, or `'account'` if interactive confirmation is required."""
+    """Return `'picker'`, `'takeover'`, `'publish'`, or `'account'` if interactive confirmation is required."""
     if tool_name == "ask_account_choice":
         return "picker"
+    if tool_name == "request_human_takeover":
+        return "takeover"
     # Credential & 2FA tools ALWAYS require explicit human approval for the target profile
     # unless the user explicitly selected full `auto` mode or already approved this profile in-turn.
     if tool_name in _CREDENTIAL_TOOLS and mode != "auto":

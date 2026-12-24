@@ -736,6 +736,7 @@ if ($("sideCmdBtn")) {
 }
 
 function go(page) {
+  if (typeof window.setAgentFocusMode === "function") window.setAgentFocusMode(false);
   if (["ecommerce-listings", "ecommerce-profit", "ecommerce-voc"].includes(page)) page = "ecommerce-hub";
   if (!page || page === "home" || !document.getElementById("page-" + page)) page = "windows";
   const fromDrawer = mobileNav.open;

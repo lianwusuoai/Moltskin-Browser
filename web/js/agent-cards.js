@@ -22,7 +22,11 @@ function syncComposerActionButtons() {
   const sendBtn = $("agentSendBtn");
   const stopBtn = $("agentStopBtn");
   const voiceBtn = $("agentVoiceBtn");
-  if (sendBtn) sendBtn.hidden = busy || rec;
+  const hasDraft = Boolean(($("agentInput")?.value || "").trim());
+  if (sendBtn) {
+    sendBtn.hidden = rec || (busy && !hasDraft);
+    sendBtn.title = busy ? "排队发送（本轮结束后自动发送）" : "发送 (Enter)";
+  }
   if (stopBtn) {
     stopBtn.hidden = !(busy || rec);
     stopBtn.title = rec ? "停止录音" : "停止生成";
@@ -595,7 +599,91 @@ function renderStructuredCard(card) {
 function buildInteractiveConfirmCard(ev, botContainer) {
   const card = document.createElement("div");
   const kind = ev.confirm_kind || "account";
-  card.className = ("agent-confirm-card " + (kind === "publish" ? "publish" : (kind === "picker" || kind === "scrape_window") ? "picker" : "")).trim();
+  card.className = ("agent-confirm-card " + (kind === "takeover" ? "takeover" : kind === "publish" ? "publish" : (kind === "picker" || kind === "scrape_window") ? "picker" : "")).trim();
+
+  // Card Type 0: Human Takeover Card (AI paused for CAPTCHA / QR login / 2FA or user clicked Takeover)
+  if (kind === "takeover") {
+    const prof = ev.profile || (Array.isArray(ev.profiles) ? ev.profiles[0] : null);
+    const targetPid = String(prof?.id || "");
+    const title = ev.title || "等待人工接管处理";
+    const reason = ev.reason || "AI 已暂停执行，请在窗口中完成当前操作后交还 AI 继续";
+    const instructions = String(ev.instructions || "").trim();
+    const profHtml = prof ? `
+      <div class="agent-confirm-profs">
+        <div class="agent-confirm-prof">
+          ${agentAvatar(prof, true)}
+          ${agentProfileMain(prof)}
+          ${agentProfileState(prof)}
+        </div>
+      </div>` : "";
+    card.innerHTML = `
+      ${agentCardHead(title, reason, `<span class="agent-pill takeover-pill">已暂停 · 等待接管</span>`)}
+      <div class="agent-card-body">
+        ${profHtml}
+        ${instructions ? `<div class="agent-takeover-instructions">${esc(instructions)}</div>` : ""}
+        <input type="text" class="agent-takeover-note" data-takeover-note placeholder="可选：给 AI 留一句备注（如：已过验证码 / 已扫码登录）" autocomplete="off">
+      </div>
+      <div class="agent-card-foot agent-confirm-btns">
+        ${targetPid ? `<button type="button" class="btn small" data-takeover-open="${esc(targetPid)}">打开接管大屏</button>` : ""}
+        <button type="button" class="btn small" data-cfm="no">中止任务</button>
+        <button type="button" class="btn small primary" data-cfm="yes">交还 AI 继续</button>
+      </div>`;
+
+    let takeoverResolved = false;
+    const resolveTakeover = async (approved, noteOverride) => {
+      if (takeoverResolved || agentState.streaming || card.dataset.superseded === "1") return;
+      takeoverResolved = true;
+      card.dataset.resolved = "1";
+      const noteInput = card.querySelector("[data-takeover-note]");
+      const note = typeof noteOverride === "string" && noteOverride.trim()
+        ? noteOverride.trim()
+        : (noteInput?.value || "").trim();
+      if (noteInput) noteInput.disabled = true;
+      card.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+      if (agentState.pendingTakeover?.confirm_id === ev.confirm_id) {
+        agentState.pendingTakeover = null;
+      }
+      agentState.pausedForTakeoverPid = "";
+      agentState.awaitingConfirmPids.clear();
+      syncAgentMonitorChrome();
+      card.querySelector(".agent-confirm-btns").innerHTML = approved
+        ? agentResolvedHtml(true, note ? `已交还 AI 继续（${note}）` : "已交还 AI 继续")
+        : agentResolvedHtml(false, "已中止当前任务");
+      await consumeAgentSSE("/agent/confirm", {
+        session_id: agentState.sessionId,
+        confirm_id: ev.confirm_id,
+        approved,
+        reject_note: note || undefined,
+        mode: agentState.mode,
+        input_mode: agentState.inputMode,
+      }, botContainer);
+    };
+
+    agentState.pausedForTakeoverPid = targetPid;
+    agentState.pendingTakeover = {
+      confirm_id: ev.confirm_id,
+      profile_id: targetPid,
+      submit: (noteText) => resolveTakeover(true, noteText),
+      cancel: () => resolveTakeover(false, ""),
+    };
+    window._resumeAgentTakeover = (noteText) => {
+      if (agentState.pendingTakeover?.submit) {
+        return agentState.pendingTakeover.submit(noteText);
+      }
+    };
+    if (targetPid && typeof window._syncLiveStageAiAura === "function") {
+      window._syncLiveStageAiAura(targetPid, 0);
+    }
+
+    card.querySelector("[data-takeover-open]")?.addEventListener("click", () => {
+      if (targetPid && typeof openLiveViewport === "function") {
+        openLiveViewport(targetPid);
+      }
+    });
+    card.querySelector('[data-cfm="yes"]').onclick = () => resolveTakeover(true);
+    card.querySelector('[data-cfm="no"]').onclick = () => resolveTakeover(false);
+    return card;
+  }
 
   // Card Type A: Interactive Multi-Account Picker (`ask_account_choice`) and pre-scrape window picker (`scrape_window`)
   if (kind === "picker" || kind === "scrape_window") {

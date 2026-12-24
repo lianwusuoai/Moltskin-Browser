@@ -104,6 +104,14 @@ def stop_side_agent_session(payload: dict[str, Any]):
     return {"data": side_agent.orchestrator.stop_session(sid)}
 
 
+@router.post("/api/v1/agent/takeover")
+def pause_side_agent_for_takeover(payload: dict[str, Any]):
+    sid = str(payload.get("session_id") or "")
+    pid = str(payload.get("profile_id") or "").strip()
+    reason = str(payload.get("reason") or "").strip()[:240]
+    return {"data": side_agent.orchestrator.pause_for_takeover(sid, profile_id=pid, reason=reason)}
+
+
 @router.get("/api/v1/agent/memories")
 def list_side_agent_memories(request: Request):
     items = side_agent.list_window_memories()
@@ -255,7 +263,7 @@ def confirm_side_agent_stream(payload: dict[str, Any]):
     mode = str(payload.get("mode") or "")
     input_mode = str(payload.get("input_mode") or "")
     trust_session = bool(payload.get("trust_session", False))
-    reject_note = str(payload.get("reject_note") or "").strip()[:320]
+    reject_note = str(payload.get("reject_note") or payload.get("note") or "").strip()[:320]
     raw_sel = payload.get("selected_profile_ids")
     selected_ids = [str(x) for x in raw_sel if x] if isinstance(raw_sel, list) else None
     raw_drafts = payload.get("draft_overrides")
