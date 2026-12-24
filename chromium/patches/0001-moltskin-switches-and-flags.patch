@@ -205,7 +205,7 @@ index 4b2211e518..fd616c4158 100644
        // Need to tell the zygote that it is headless so that we don't try to use
        // the wrong type of main delegate.
 diff --git a/content/browser/renderer_host/render_process_host_impl.cc b/content/browser/renderer_host/render_process_host_impl.cc
-index 03bdfa57e2..d91ef41da7 100644
+index a9e7322280..47ec04b141 100644
 --- a/content/browser/renderer_host/render_process_host_impl.cc
 +++ b/content/browser/renderer_host/render_process_host_impl.cc
 @@ -206,6 +206,7 @@
@@ -216,7 +216,7 @@ index 03bdfa57e2..d91ef41da7 100644
  #include "third_party/blink/public/common/page/launching_process_state.h"
  #include "third_party/blink/public/common/storage_key/storage_key.h"
  #include "third_party/blink/public/common/switches.h"
-@@ -4062,6 +4063,32 @@ void RenderProcessHostImpl::PropagateBrowserCommandLineToRenderer(
+@@ -4068,6 +4069,32 @@ void RenderProcessHostImpl::PropagateBrowserCommandLineToRenderer(
        blink::switches::kMinHeightForGpuRasterTile,
        blink::switches::kMaxUntiledLayerWidth,
        blink::switches::kMaxUntiledLayerHeight,

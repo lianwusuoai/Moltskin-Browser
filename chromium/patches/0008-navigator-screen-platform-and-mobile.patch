@@ -332,7 +332,7 @@ index 83f427c5ec..8217ef188f 100644
  }
  
 diff --git a/third_party/blink/renderer/core/frame/local_dom_window.cc b/third_party/blink/renderer/core/frame/local_dom_window.cc
-index 02f36e5304..16ea23975d 100644
+index 89ce52fd86..b1384a03b0 100644
 --- a/third_party/blink/renderer/core/frame/local_dom_window.cc
 +++ b/third_party/blink/renderer/core/frame/local_dom_window.cc
 @@ -26,6 +26,11 @@
@@ -347,7 +347,7 @@ index 02f36e5304..16ea23975d 100644
  #include <memory>
  #include <optional>
  #include <utility>
-@@ -1720,6 +1725,13 @@ int LocalDOMWindow::outerHeight() const {
+@@ -1710,6 +1715,13 @@ int LocalDOMWindow::outerHeight() const {
      height = static_cast<int>(lroundf(
          height * chrome_client.GetScreenInfo(*frame).text_scale_multiplier));
    }
@@ -361,7 +361,7 @@ index 02f36e5304..16ea23975d 100644
    return height;
  }
  
-@@ -1736,6 +1748,14 @@ int LocalDOMWindow::outerWidth() const {
+@@ -1726,6 +1738,14 @@ int LocalDOMWindow::outerWidth() const {
      return innerWidth();
    }
  
@@ -376,7 +376,7 @@ index 02f36e5304..16ea23975d 100644
    Page* page = frame->GetPage();
    if (!page) {
      return 0;
-@@ -1793,8 +1813,16 @@ int LocalDOMWindow::innerHeight() const {
+@@ -1783,8 +1803,16 @@ int LocalDOMWindow::innerHeight() const {
      return 0;
    }
  
@@ -395,7 +395,7 @@ index 02f36e5304..16ea23975d 100644
  }
  
  int LocalDOMWindow::innerWidth() const {
-@@ -1802,8 +1830,16 @@ int LocalDOMWindow::innerWidth() const {
+@@ -1792,8 +1820,16 @@ int LocalDOMWindow::innerWidth() const {
      return 0;
    }
  
@@ -415,7 +415,7 @@ index 02f36e5304..16ea23975d 100644
  
  int LocalDOMWindow::screenX() const {
 diff --git a/third_party/blink/renderer/core/frame/local_frame.cc b/third_party/blink/renderer/core/frame/local_frame.cc
-index 64d0e9b015..20c613ffcd 100644
+index 9804aa2011..3176e3d407 100644
 --- a/third_party/blink/renderer/core/frame/local_frame.cc
 +++ b/third_party/blink/renderer/core/frame/local_frame.cc
 @@ -37,6 +37,8 @@

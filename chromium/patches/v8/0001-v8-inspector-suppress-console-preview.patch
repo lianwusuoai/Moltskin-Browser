@@ -9,7 +9,7 @@ Playwright connect_over_cdp) do not run wrapTable / buildObjectPreview side
 effects on console.table() or console.debug(Error) when --moltskin-hide-webdriver
 is active.
 
-Pinned to Chromium 159.0.8154.59 (v8 f2f87d7723b).
+Pinned to Chromium 159.0.8154.113 (v8 ac27cdef9f6).
 ---
 diff --git a/include/v8-inspector.h b/include/v8-inspector.h
 index c2a2833f46e..6e261a3376b 100644

@@ -42,7 +42,7 @@ moltskin/services/core/main.py       FastAPI 入口、认证中间件与路由�
         │
         ├── moltskin/_platforms/     跨平台适配层（macOS / Linux / Windows，PyPI 命名空间）
         ├── moltskin/_chromium/      打包进 PyPI wheel 的内核目录与版本清单
-        └── chromium/                自研 Chromium 159.0.8154.59 补丁序列（0001..0010）、构建与能力探测
+        └── chromium/                自研 Chromium 159.0.8154.113 补丁序列（0001..0010）、构建与能力探测
               ├── patches/0001..0010 （10 个正交 C++ 子系统补丁，110 个 Chromium 文件，+7,491/-102 行 diff / 10,167 行补丁 + patches/v8/）
               ├── native.py
               ├── rebase_upstream.py
@@ -238,7 +238,7 @@ Windows 时区：已整合在 `0009-locale-speech-and-timezone.patch` 中，在 
 
 Windows 不是“复制一份代码”，而是：
 
-1. 同一锁定上游基线：`chromium/upstream.json`（当前 `159.0.8154.59`，commit `feb46ee808abee961e9321277b70b55697d3f8ad`）
+1. 同一锁定上游基线：`chromium/upstream.json`（当前 `159.0.8154.113`，commit `d5259508ce2741a8a95a777bc5322901f84ffbf2`）
 2. 同一正交补丁序列：`chromium/patches/0001..0010`
 3. Windows x64 原生编译（`chromium/build_windows.py`）
 4. `moltskin/_platforms/windows.py` 适配层
@@ -333,7 +333,7 @@ PY
 
 ### 8.1 当前内核与补丁基线
 
-- 当前锁定上游：**Chromium Stable**（见 `chromium/upstream.json`，当前 `159.0.8154.59`，由 `chromium/verify_upstream.py` 校验 Gitiles 官方 tag 与 40 位 commit）。
+- 当前锁定上游：**Chromium Stable**（见 `chromium/upstream.json`，当前 `159.0.8154.113`，由 `chromium/verify_upstream.py` 校验 Gitiles 官方 tag 与 40 位 commit）。
 - 补丁结构：**10 个正交 C++ 子系统补丁**（`chromium/patches/0001-*.patch` .. `0010-*.patch`，原 42 个增量补丁合并，共改动 **110** 个唯一 Chromium 文件、**`+7,491 / -102`** 行 diff / `10,167` 行补丁总长，另附 V8 子仓补丁 `patches/v8/0001-v8-inspector-suppress-console-preview.patch`，提供 **39** 项原生能力探针）。
 - 职责边界（文档与发布说明必须诚实准确，不得夸大）：
   - `0010-cdp-and-automation-stealth.patch`（594 行，7 文件 + V8 补丁）在 C++ 层关闭 `AutomationControlled`（`navigator.webdriver`）与自动化提示栏，并在 Blink/V8 Inspector 层提供零副作用 `Error` 镜像序列化与 `suppressConsolePreview()` 控制台预览抑制以屏蔽 `Runtime.enable` 探针泄漏；

@@ -286,8 +286,8 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
         args.append("--" + HARDWARE_REPORTING_CAPABILITY)
     target_family = _platform_family(chromium_platform)
     cross_os = target_family != _host_platform_family()
-    eff_cores = hardware_concurrency
-    eff_mem = device_memory
+    eff_cores = 0 if hardware_reporting == "limited" else hardware_concurrency
+    eff_mem = 0 if hardware_reporting == "limited" else device_memory
     if HARDWARE_PROFILE_CAPABILITY in capabilities and hardware_reporting != "limited":
         if not eff_cores:
             chip_label = chromium_webgl.partition("|")[0] if chromium_webgl else ""

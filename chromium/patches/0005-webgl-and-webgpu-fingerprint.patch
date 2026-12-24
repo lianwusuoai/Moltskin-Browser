@@ -494,7 +494,7 @@ index 0000000000..213944e857
 +
 +#endif  // THIRD_PARTY_BLINK_RENDERER_MODULES_WEBGL_MOLTSKIN_WEBGL_PARAMS_H_
 diff --git a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
-index 9eb36fe26c..a0b1336a91 100644
+index e1a2649107..3335a79215 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
 @@ -3,6 +3,7 @@
@@ -505,7 +505,7 @@ index 9eb36fe26c..a0b1336a91 100644
  
  #include <memory>
  
-@@ -4838,6 +4839,24 @@ ScriptValue WebGL2RenderingContextBase::getParameter(ScriptState* script_state,
+@@ -4847,6 +4848,24 @@ ScriptValue WebGL2RenderingContextBase::getParameter(ScriptState* script_state,
                                                       GLenum pname) {
    if (isContextLost())
      return ScriptValue::CreateNull(script_state->GetIsolate());
@@ -810,7 +810,7 @@ index 0bd94e997d..976f1d2d37 100644
  
  bool WebGLDebugShaders::Supported(WebGLRenderingContextBase* context) {
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-index 44aa417551..a74f4ecc35 100644
+index afc98792b6..0a10f4b30f 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 @@ -64,7 +64,10 @@
@@ -824,7 +824,7 @@ index 44aa417551..a74f4ecc35 100644
  #include "third_party/blink/public/mojom/gpu/gpu.mojom-blink.h"
  #include "third_party/blink/public/platform/platform.h"
  #include "third_party/blink/public/platform/task_type.h"
-@@ -3092,6 +3095,12 @@ void WebGLRenderingContextBase::clear(GLbitfield mask) {
+@@ -3089,6 +3092,12 @@ void WebGLRenderingContextBase::clear(GLbitfield mask) {
      }
      ContextGL()->Clear(mask);
    }
@@ -837,7 +837,7 @@ index 44aa417551..a74f4ecc35 100644
    MarkContextChanged(kCanvasChanged,
                       CanvasPerformanceMonitor::DrawType::kOther);
  }
-@@ -4039,6 +4048,11 @@ ScriptObject WebGLRenderingContextBase::getExtension(ScriptState* script_state,
+@@ -4036,6 +4045,11 @@ ScriptObject WebGLRenderingContextBase::getExtension(ScriptState* script_state,
                                                       const String& name) {
    ExecutionContext* context = ExecutionContext::From(script_state);
  
@@ -849,7 +849,7 @@ index 44aa417551..a74f4ecc35 100644
    if (name == WebGLDebugRendererInfo::ExtensionName()) {
      UseCounter::Count(context, WebFeature::kWebGLDebugRendererInfo);
    }
-@@ -4149,6 +4163,20 @@ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
+@@ -4146,6 +4160,20 @@ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
                                                      GLenum pname) {
    if (isContextLost())
      return ScriptValue::CreateNull(script_state->GetIsolate());
@@ -870,7 +870,7 @@ index 44aa417551..a74f4ecc35 100644
    const int kIntZero = 0;
    switch (pname) {
      case GL_ACTIVE_TEXTURE:
-@@ -4358,8 +4386,14 @@ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
+@@ -4355,8 +4383,14 @@ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
        return ScriptValue::CreateNull(script_state->GetIsolate());
      case WebGLDebugRendererInfo::kUnmaskedRendererWebgl:
        if (ExtensionEnabled(kWebGLDebugRendererInfoName)) {
@@ -887,7 +887,7 @@ index 44aa417551..a74f4ecc35 100644
        }
        SynthesizeGLError(
            GL_INVALID_ENUM, "getParameter",
-@@ -4367,8 +4401,12 @@ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
+@@ -4364,8 +4398,12 @@ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
        return ScriptValue::CreateNull(script_state->GetIsolate());
      case WebGLDebugRendererInfo::kUnmaskedVendorWebgl:
        if (ExtensionEnabled(kWebGLDebugRendererInfoName)) {
@@ -902,7 +902,7 @@ index 44aa417551..a74f4ecc35 100644
        }
        SynthesizeGLError(
            GL_INVALID_ENUM, "getParameter",
-@@ -4664,12 +4702,17 @@ WebGLShaderPrecisionFormat* WebGLRenderingContextBase::getShaderPrecisionFormat(
+@@ -4661,12 +4699,17 @@ WebGLShaderPrecisionFormat* WebGLRenderingContextBase::getShaderPrecisionFormat(
        return nullptr;
    }
  
@@ -924,7 +924,7 @@ index 44aa417551..a74f4ecc35 100644
  }
  
  String WebGLRenderingContextBase::getShaderSource(WebGLShader* shader) {
-@@ -4687,7 +4730,8 @@ WebGLRenderingContextBase::getSupportedExtensions() {
+@@ -4684,7 +4727,8 @@ WebGLRenderingContextBase::getSupportedExtensions() {
    Vector<String> result;
  
    for (ExtensionTracker* tracker : extensions_) {
@@ -934,7 +934,7 @@ index 44aa417551..a74f4ecc35 100644
        result.push_back(tracker->ExtensionName());
      }
    }
-@@ -5516,6 +5560,52 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
+@@ -5504,6 +5548,52 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
      }
      ContextGL()->ReadPixels(x, y, width, height, format, type, data);
    }
@@ -988,10 +988,10 @@ index 44aa417551..a74f4ecc35 100644
  
  void WebGLRenderingContextBase::RenderbufferStorageImpl(
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h
-index bcd1dae957..77c1d6555a 100644
+index 37202e6485..b2ced414b3 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h
 +++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h
-@@ -777,6 +777,9 @@ class MODULES_EXPORT WebGLRenderingContextBase
+@@ -781,6 +781,9 @@ class MODULES_EXPORT WebGLRenderingContextBase
  
      ScopedRGBEmulationColorMask emulation_color_mask(this, color_mask_.data(),
                                                       drawing_buffer_.get());

@@ -4,9 +4,9 @@ Custom Chromium forks carry a real long-term security risk if upstream CVE fixes
 
 ## 1. Tracked Release Channel
 
-Moltskin currently tracks **Chromium Stable** (pinned with both version and verified 40-char Gitiles commit hash in [`chromium/upstream.json`](upstream.json) — currently `159.0.8154.59`, while Extended Stable is on `156.0.8078.129` — and verified by [`chromium/verify_upstream.py`](verify_upstream.py)):
+Moltskin currently tracks **Chromium Stable** (pinned with both version and verified 40-char Gitiles commit hash in [`chromium/upstream.json`](upstream.json) — currently `159.0.8154.113` with the Dec 15–17 security backports including V8/Skia/ANGLE/Dawn/PDFium fixes — and verified by [`chromium/verify_upstream.py`](verify_upstream.py)):
 
-- **Security minor updates (same milestone, e.g. `159.0.8154.59 -> 159.0.8154.Z`)**:
+- **Security minor updates (same milestone, e.g. `159.0.8154.59 -> 159.0.8154.113`)**:
   - Published roughly every 1–2 weeks by Google with security backports and minimal Blink/Content API churn.
   - Because minor security releases rarely alter patched call sites, Moltskin's 10 orthogonal patches apply cleanly or via automatic 3-way merge (`git apply --3way`).
 - **Major milestone upgrades (Stable cycle, every 4–8 weeks)**:
@@ -38,9 +38,10 @@ To make single-maintainer / small-team upstream tracking sustainable without clo
    - Exports clean patches back to `chromium/patches/`, updates `chromium/upstream.json`, pushes to `chore/chromium-rebase-<version>`, and opens a **Draft PR** against `main`.
    - Automated runs **never push directly to `main`**.
 
-### Local Scheduling (macOS `launchd`)
+### Automated GitHub Actions Watch & Local Scheduling
 
-Use [`chromium/schedule_rebase.sh`](schedule_rebase.sh) manually or install [`chromium/com.moltskin.chromium-rebase.plist.template`](com.moltskin.chromium-rebase.plist.template) into `~/Library/LaunchAgents/` for weekly automated checks. Keep API keys exclusively in the gitignored `.env` file.
+- **Cloud watch (`.github/workflows/upstream-watch.yml`)**: Runs twice weekly (Mon & Thu 02:00 UTC, plus manual `workflow_dispatch`) to compare `chromium/upstream.json` against both Google's same-milestone security minors and Stable/Extended channels, automatically maintaining a single tracking Issue whenever an upstream update is available and closing it once `upstream.json` catches up.
+- **Local scheduling (macOS `launchd`)**: Use [`chromium/schedule_rebase.sh`](schedule_rebase.sh) manually or install [`chromium/com.moltskin.chromium-rebase.plist.template`](com.moltskin.chromium-rebase.plist.template) into `~/Library/LaunchAgents/` for weekly automated rebase checks. Keep API keys exclusively in the gitignored `.env` file.
 
 ## 4. Orthogonal Patch Architecture (Consolidated 42 → 10 Subsystem Patches)
 

@@ -6,7 +6,7 @@ Subject: [PATCH] Canvas 2D/Offscreen/Blob noise & DOM ClientRects/TextMetrics pa
 Rebased to Chromium 159.0.8154.59 (feb46ee808abee961e9321277b70b55697d3f8ad).
 ---
 diff --git a/third_party/blink/renderer/core/dom/element.cc b/third_party/blink/renderer/core/dom/element.cc
-index 04d1cb1356..3519b2b6bd 100644
+index 96ffb8b113..955dae5a02 100644
 --- a/third_party/blink/renderer/core/dom/element.cc
 +++ b/third_party/blink/renderer/core/dom/element.cc
 @@ -37,6 +37,7 @@
@@ -17,7 +17,7 @@ index 04d1cb1356..3519b2b6bd 100644
  #include "third_party/blink/public/mojom/scroll/scroll_enums.mojom-blink.h"
  #include "third_party/blink/public/mojom/scroll/scroll_into_view_params.mojom-blink.h"
  #include "third_party/blink/public/web/web_autofill_state.h"
-@@ -3481,6 +3482,14 @@ void Element::ClientQuads(Vector<gfx::QuadF>& quads) const {
+@@ -3507,6 +3508,14 @@ void Element::ClientQuads(Vector<gfx::QuadF>& quads) const {
    }
  }
  
@@ -32,7 +32,7 @@ index 04d1cb1356..3519b2b6bd 100644
  DOMRectList* Element::getClientRects() {
    Vector<gfx::RectF> rects = GetClientRectsNoAdjustment();
    if (rects.empty()) {
-@@ -3488,9 +3497,14 @@ DOMRectList* Element::getClientRects() {
+@@ -3514,9 +3523,14 @@ DOMRectList* Element::getClientRects() {
    }
    LayoutObject* element_layout_object = GetLayoutObject();
    DCHECK(element_layout_object);
@@ -47,7 +47,7 @@ index 04d1cb1356..3519b2b6bd 100644
    }
    return MakeGarbageCollected<DOMRectList>(rects);
  }
-@@ -3588,6 +3602,29 @@ DOMRect* Element::GetBoundingClientRectForBinding() {
+@@ -3614,6 +3628,29 @@ DOMRect* Element::GetBoundingClientRectForBinding() {
    // TODO(crbug.com/1499981): This should be removed once synchronized scrolling
    // impact is understood.
    SyncScrollAttemptHeuristic::DidAccessScrollOffset();
@@ -321,7 +321,7 @@ index ef273796db..2225e0aec2 100644
  };
  
 diff --git a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
-index 09c4ad490c..03c12966dd 100644
+index 31dc363472..5e13fce8a3 100644
 --- a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
 +++ b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
 @@ -34,6 +34,7 @@
@@ -340,7 +340,7 @@ index 09c4ad490c..03c12966dd 100644
  #include "third_party/blink/public/common/thread_safe_browser_interface_broker_proxy.h"
  #include "third_party/blink/public/mojom/gpu/gpu.mojom-blink.h"
  #include "third_party/blink/public/platform/platform.h"
-@@ -1484,6 +1486,9 @@ String HTMLCanvasElement::ToDataURLInternal(
+@@ -1487,6 +1489,9 @@ String HTMLCanvasElement::ToDataURLInternal(
      if (!data_buffer)
        return String("data:,");
  
@@ -350,7 +350,7 @@ index 09c4ad490c..03c12966dd 100644
      String data_url = data_buffer->ToDataURL(encoding_mime_type, quality);
      base::TimeDelta elapsed_time = base::TimeTicks::Now() - start_time;
      float sqrt_pixels =
-@@ -1592,6 +1597,10 @@ void HTMLCanvasElement::toBlob(V8BlobCallback* callback,
+@@ -1595,6 +1600,10 @@ void HTMLCanvasElement::toBlob(V8BlobCallback* callback,
    }
  
    if (async_creator) {
@@ -361,7 +361,7 @@ index 09c4ad490c..03c12966dd 100644
      async_creator->ScheduleAsyncBlobCreation(quality);
    } else {
      GetDocument()
-@@ -1638,6 +1647,11 @@ void HTMLCanvasElement::RemoveListener(CanvasDrawListener* listener) {
+@@ -1641,6 +1650,11 @@ void HTMLCanvasElement::RemoveListener(CanvasDrawListener* listener) {
  }
  
  bool HTMLCanvasElement::OriginClean() const {
@@ -447,7 +447,7 @@ index 5f1c6f5ed3..502143a8d1 100644
      return resolver->Promise();
    }
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
-index 95fa446219..2413b7abda 100644
+index aa563c4ad3..98bd734fca 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
 @@ -118,6 +118,7 @@

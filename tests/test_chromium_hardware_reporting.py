@@ -92,6 +92,10 @@ def test_hardware_limit_across_contexts_headers_and_restarts(data_dir, monkeypat
         monkeypatch.setattr(config, "OPEN_MANAGER", True)
         monkeypatch.setattr(config, "local_dashboard_url", lambda: f"http://127.0.0.1:{server.server_port}/prime")
         api = stack.enter_context(TestClient(main.app, headers={"Authorization": "Bearer " + get_token()}))
+        api.put(
+            "/api/v1/settings",
+            json={"profile_defaults": {"hardware_mode": "manual", "local_fonts": "standard", "chromium_audio_noise": False}},
+        ).raise_for_status()
 
         def create(name, **settings):
             response = api.post("/api/v1/profiles", json={"name": name, "engine": "chromium",

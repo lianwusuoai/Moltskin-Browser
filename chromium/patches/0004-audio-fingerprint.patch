@@ -478,7 +478,7 @@ index 3a6e46a39f..d772b76713 100644
        // Scale from nominal -1 -> +1 to unsigned byte.
        const double scaled_value = 128 * (value + 1);
 diff --git a/third_party/blink/renderer/modules/webaudio/realtime_audio_destination_handler.cc b/third_party/blink/renderer/modules/webaudio/realtime_audio_destination_handler.cc
-index fa48f2d0ac..a04edfce38 100644
+index e17abd89aa..24e6497426 100644
 --- a/third_party/blink/renderer/modules/webaudio/realtime_audio_destination_handler.cc
 +++ b/third_party/blink/renderer/modules/webaudio/realtime_audio_destination_handler.cc
 @@ -4,6 +4,8 @@

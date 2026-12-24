@@ -29,7 +29,7 @@ index f801a3361d..ba7a42893b 100644
  
  // Sets blink runtime features that depend on a combination
 diff --git a/third_party/blink/renderer/core/inspector/devtools_session.cc b/third_party/blink/renderer/core/inspector/devtools_session.cc
-index c74851d024..c017263a98 100644
+index ab4d7b5889..b74d947575 100644
 --- a/third_party/blink/renderer/core/inspector/devtools_session.cc
 +++ b/third_party/blink/renderer/core/inspector/devtools_session.cc
 @@ -23,6 +23,7 @@
@@ -109,7 +109,7 @@ index c74851d024..c017263a98 100644
  }
  
  bool DevToolsSession::IsDetached() {
-@@ -285,12 +334,38 @@ void DevToolsSession::Detach() {
+@@ -284,12 +333,38 @@ void DevToolsSession::Detach() {
    }
    agents_.clear();
    injected_script_manager_->SetV8Session(nullptr);
@@ -148,7 +148,7 @@ index c74851d024..c017263a98 100644
    if (v8_session_) {
      v8_session_->stop();
    }
-@@ -333,10 +408,40 @@ void DevToolsSession::DispatchProtocolCommandImpl(
+@@ -332,10 +407,40 @@ void DevToolsSession::DispatchProtocolCommandImpl(
    agent_->client_->DebuggerTaskStarted();
    if (v8_inspector::V8InspectorSession::canDispatchMethod(
            ToV8InspectorStringView(method))) {
@@ -193,7 +193,7 @@ index c74851d024..c017263a98 100644
    } else {
      StringUtf8Adaptor UTF8(fallthrough_data);
      crdtp::Dispatchable dispatchable(crdtp::SpanFrom(data),
-@@ -438,6 +543,10 @@ void DevToolsSession::sendNotification(
+@@ -437,6 +542,10 @@ void DevToolsSession::sendNotification(
    if (IsDetached()) {
      return;
    }
@@ -204,7 +204,7 @@ index c74851d024..c017263a98 100644
    notification_queue_.push_back(BindOnce(
        [](std::unique_ptr<v8_inspector::StringBuffer> notification) {
          return Get8BitStringFrom(notification.get());
-@@ -446,6 +555,13 @@ void DevToolsSession::sendNotification(
+@@ -445,6 +554,13 @@ void DevToolsSession::sendNotification(
  }
  
  void DevToolsSession::flushProtocolNotifications() {
