@@ -1,1 +1,93 @@
-ewogICJzY2hlbWFfdmVyc2lvbiI6IDEsCiAgImtlcm5lbHMiOiBbCiAgICB7CiAgICAgICJ2ZXJzaW9uIjogIjE1OS4wLjgxNTQuMTEzIiwKICAgICAgIm1ham9yIjogMTU5LAogICAgICAiY2hhbm5lbCI6ICJzdGFibGUiLAogICAgICAiY2hhbm5lbF9sYWJlbCI6ICJDdXJyZW50IFN0YWJsZSIsCiAgICAgICJjaGFubmVsX2xhYmVsX3poIjogIuacgOaWsOeos+WumueJiCIsCiAgICAgICJjb21taXQiOiAiZDUyNTk1MDhjZTI3NDFhOGE5NWE3NzdiYzUzMjI5MDFmODRmZmJmMiIsCiAgICAgICJyZWNvbW1lbmRlZCI6IHRydWUsCiAgICAgICJkZXNjcmlwdGlvbiI6ICJMYXRlc3QgQ2hyb21pdW0gMTU5IHNlY3VyaXR5IHJlbGVhc2UgKERlYyAxNS0xNyBDVkUgYmFja3BvcnRzIGluY2wuIFY4L1NraWEvQU5HTEUvRGF3bi9QREZpdW0pIHdpdGggMTAgb3J0aG9nb25hbCBNb2x0c2tpbiBDKysgcGF0Y2hlcyAmIFY4IHN0ZWFsdGguIiwKICAgICAgImRlc2NyaXB0aW9uX3poIjogIuacgOaWsCBDaHJvbWl1bSAxNTkg5a6J5YWo54mI5pys77yI5ZCrIDEyIOaciCAxNeKAkzE3IOaXpSAyNTIg6aG55ZCr6auY5Y2xIFY4L1NraWEvQU5HTEUvRGF3biDlronlhajkv67lpI3vvInkuI4gMTAg57uE5q2j5LqkIEMrKyDooaXkuIEgKyBWOCDpmpDouqvvvIhtYWNPUyDkuI4gV2luZG93cyDpu5jorqTkuLvlipvlhoXmoLjvvInjgIIiLAogICAgICAiZG93bmxvYWRzIjogewogICAgICAgICJtYWNvc19hcm02NCI6IHsKICAgICAgICAgICJ1cmwiOiAiaHR0cHM6Ly9naXRodWIuY29tL3l1c2h1aTIwMjIvTW9sdHNraW4tQnJvd3Nlci9yZWxlYXNlcy9kb3dubG9hZC9jaHJvbWl1bS1rZXJuZWxzL21vbHRza2luLWtlcm5lbC0xNTkuMC44MTU0LjExMy1tYWNvcy1hcm02NC12MTE3LnRhci5neiIsCiAgICAgICAgICAic2hhMjU2IjogIjM1NGExN2FkZGRlMmE2YTBiMjIxYjdlMTdhMmU4YjYyYjIwODJiZTlhYTMxMjM2NjAxYzc1NjNmNzE2MzVjYTgiLAogICAgICAgICAgInNpemVfbWIiOiAxODcKICAgICAgICB9LAogICAgICAgICJ3aW5kb3dzX3g2NCI6IHsgInVybCI6ICJodHRwczovL2dpdGh1Yi5jb20veXVzaHVpMjAyMi9Nb2x0c2tpbi1Ccm93c2VyL3JlbGVhc2VzL2Rvd25sb2FkL2Nocm9taXVtLWtlcm5lbHMvbW9sdHNraW4ta2VybmVsLTE1OS4wLjgxNTQuMTEzLXdpbmRvd3MteDY0LXYxMTcuemlwIiwgInNoYTI1NiI6ICJlNmM0MjBiZjYwYjhjYzExM2RmZjAxNTZmMzJjYzk5NGY2ZWI2ZGMyNmU4ZDI4ZTViNzIxMjVjNjY3NmI5ODAzIiwgInNpemVfbWIiOiAyMDIgfSwKICAgICAgICAibGludXhfeDg2XzY0IjogeyAidXJsIjogIiIsICJzaGEyNTYiOiAiIiwgInNpemVfbWIiOiAyMTAgfQogICAgICB9CiAgICB9LAogICAgewogICAgICAidmVyc2lvbiI6ICIxNTkuMC44MTU0LjU5IiwKICAgICAgIm1ham9yIjogMTU5LAogICAgICAiY2hhbm5lbCI6ICJzdGFibGVfcHJldmlvdXNfcGF0Y2giLAogICAgICAiY2hhbm5lbF9sYWJlbCI6ICJTdGFibGUgKFByZXZpb3VzIFBhdGNoKSIsCiAgICAgICJjaGFubmVsX2xhYmVsX3poIjogIueos+WumueJiO+8iOS4iuS4gOihpeS4ge+8iSIsCiAgICAgICJjb21taXQiOiAiZmViNDZlZTgwOGFiZWU5NjFlOTMyMTI3N2I3MGI1NTY5N2QzZjhhZCIsCiAgICAgICJyZWNvbW1lbmRlZCI6IHRydWUsCiAgICAgICJkZXNjcmlwdGlvbiI6ICJDaHJvbWl1bSAxNTkuMC44MTU0LjU5ICh2MTE2KSBwcmV2aW91cy1wYXRjaCBwcmVidWlsdCBrZXJuZWwgKG1hY09TIGFybTY0IDM5LzM5LCBXaW5kb3dzIHg2NCAzOC8zOCkuIiwKICAgICAgImRlc2NyaXB0aW9uX3poIjogIkNocm9taXVtIDE1OS4wLjgxNTQuNTnvvIh2MTE277yJ5LiK5LiA6KGl5LiB6aKE57yW6K+R5YaF5qC477yIbWFjT1MgYXJtNjQgMzkvMznjgIFXaW5kb3dzIHg2NCAzOC8zOO+8ieOAgiIsCiAgICAgICJkb3dubG9hZHMiOiB7CiAgICAgICAgIm1hY29zX2FybTY0IjogewogICAgICAgICAgInVybCI6ICJodHRwczovL2dpdGh1Yi5jb20veXVzaHVpMjAyMi9Nb2x0c2tpbi1Ccm93c2VyL3JlbGVhc2VzL2Rvd25sb2FkL2Nocm9taXVtLWtlcm5lbHMvbW9sdHNraW4ta2VybmVsLTE1OS4wLjgxNTQuNTktbWFjb3MtYXJtNjQtdjExNi50YXIuZ3oiLAogICAgICAgICAgInNoYTI1NiI6ICI0ZjIxM2FhODJiOWRjNjdkNzE1ZDlkOGEzN2FjZjdmZDdhZTEwYWZhOGRkNTI4MjEyMzg1MmEwMDZiNTRmNWExIiwKICAgICAgICAgICJzaXplX21iIjogMTg2CiAgICAgICAgfSwKICAgICAgICAid2luZG93c194NjQiOiB7ICJ1cmwiOiAiaHR0cHM6Ly9naXRodWIuY29tL3l1c2h1aTIwMjIvTW9sdHNraW4tQnJvd3Nlci9yZWxlYXNlcy9kb3dubG9hZC9jaHJvbWl1bS1rZXJuZWxzL21vbHRza2luLWtlcm5lbC0xNTkuMC44MTU0LjU5LXdpbmRvd3MteDY0LXYxMTYuemlwIiwgInNoYTI1NiI6ICIxZGNiMzgyYTNmZTY5Mjg5MDM0MGZlNzFhZTZmZWZkZTZhMzNkZTkxNDQyOWE3MGYyNzEwZDY4NDg3ODYzMjQxIiwgInNpemVfbWIiOiAyMDIgfSwKICAgICAgICAibGludXhfeDg2XzY0IjogeyAidXJsIjogIiIsICJzaGEyNTYiOiAiIiwgInNpemVfbWIiOiAyMTAgfQogICAgICB9CiAgICB9LAogICAgewogICAgICAidmVyc2lvbiI6ICIxNTguMC44MTI3Ljg4IiwKICAgICAgIm1ham9yIjogMTU4LAogICAgICAiY2hhbm5lbCI6ICJwcmV2aW91c19zdGFibGUiLAogICAgICAiY2hhbm5lbF9sYWJlbCI6ICJQcmV2aW91cyBTdGFibGUgKE4tMSkiLAogICAgICAiY2hhbm5lbF9sYWJlbF96aCI6ICLkuIrkuIDku6PnqLPlrprniYggKE4tMSkiLAogICAgICAiY29tbWl0IjogIjBjZWZiMTgyMzZhMjNkYjFlYmI2YjJiYzA0MGZiYmFmOGNiZTc1OWUiLAogICAgICAicmVjb21tZW5kZWQiOiBmYWxzZSwKICAgICAgImRlc2NyaXB0aW9uIjogIlByZXZpb3VzIFN0YWJsZSBtaWxlc3RvbmUgZm9yIHNtb290aCByb2xsb3V0IGFuZCBuYXR1cmFsIE4tMSBicm93c2VyIHZlcnNpb24gZGlzdHJpYnV0aW9uIGFjcm9zcyBleGlzdGluZyBwcm9maWxlcy4iLAogICAgICAiZGVzY3JpcHRpb25femgiOiAi5LiK5LiA5LujIFN0YWJsZSDph4znqIvnopHvvIzpgILlkIjogIHnjq/looPlubPmu5Hlu7bnu63kuI7oh6rnhLbniYjmnKzliIbluIPjgIIiLAogICAgICAiZG93bmxvYWRzIjogewogICAgICAgICJtYWNvc19hcm02NCI6IHsKICAgICAgICAgICJ1cmwiOiAiaHR0cHM6Ly9naXRodWIuY29tL3l1c2h1aTIwMjIvTW9sdHNraW4tQnJvd3Nlci9yZWxlYXNlcy9kb3dubG9hZC9jaHJvbWl1bS1rZXJuZWxzL21vbHRza2luLWtlcm5lbC0xNTguMC44MTI3Ljg4LW1hY29zLWFybTY0LnRhci5neiIsCiAgICAgICAgICAic2hhMjU2IjogIjcxZDdhM2I3ZTM1ODI5NjkwZjUwMDNjODYyYzNlYjM5ZTdmMjE1YWZhYzhkZjEwYTM2Y2Q4ZmQ5NWUzNjU0NzMiLAogICAgICAgICAgInNpemVfbWIiOiAxODQKICAgICAgICB9LAogICAgICAgICJ3aW5kb3dzX3g2NCI6IHsKICAgICAgICAgICJ1cmwiOiAiaHR0cHM6Ly9naXRodWIuY29tL3l1c2h1aTIwMjIvTW9sdHNraW4tQnJvd3Nlci9yZWxlYXNlcy9kb3dubG9hZC9jaHJvbWl1bS1rZXJuZWxzL21vbHRza2luLWtlcm5lbC0xNTguMC44MTI3Ljg4LXdpbmRvd3MteDY0LnppcCIsCiAgICAgICAgICAic2hhMjU2IjogIjQ4MTM0ZjRjNmI0MTdhYjE3NjZlMDc0OGUxZmVlYjZkNmM2ZTdlN2QzYzRhZDgyNWU5Nzc3NjZjYjJmNDIxNmQiLAogICAgICAgICAgInNpemVfbWIiOiAxOTkKICAgICAgICB9LAogICAgICAgICJsaW51eF94ODZfNjQiOiB7ICJ1cmwiOiAiIiwgInNoYTI1NiI6ICIiLCAic2l6ZV9tYiI6IDIwOCB9CiAgICAgIH0KICAgIH0sCiAgICB7CiAgICAgICJ2ZXJzaW9uIjogIjE1Ni4wLjgwNzguMTI5IiwKICAgICAgIm1ham9yIjogMTU2LAogICAgICAiY2hhbm5lbCI6ICJleHRlbmRlZF9zdGFibGUiLAogICAgICAiY2hhbm5lbF9sYWJlbCI6ICJFeHRlbmRlZCBTdGFibGUgKEVTKSIsCiAgICAgICJjaGFubmVsX2xhYmVsX3poIjogIuS8geS4muaJqeWxleeos+WumueJiCAoRVMpIiwKICAgICAgImNvbW1pdCI6ICIxYTJlNGU2ZmU2MzI5NzZiODE3OTJhNjc3YTI1OGZmZjMyZGU3YzA1IiwKICAgICAgInJlY29tbWVuZGVkIjogZmFsc2UsCiAgICAgICJkZXNjcmlwdGlvbiI6ICJHb29nbGUgRXh0ZW5kZWQgU3RhYmxlICg4LXdlZWsgY3ljbGUgd2l0aCBiaS13ZWVrbHkgQ1ZFIHNlY3VyaXR5IGZpeGVzKSBtYXRjaGluZyBlbnRlcnByaXNlIGRlc2t0b3AgZmxlZXRzLiIsCiAgICAgICJkZXNjcmlwdGlvbl96aCI6ICJHb29nbGUg5a6Y5pa5IDgg5ZGo6ZW/5ZGo5pyf5omp5bGV56iz5a6a54mI77yI5oyB57ut5ZCI5YWl6auY5Y2xIENWRSDlronlhajkv67lpI3vvInvvIzotLTlkIjkvIHkuJrlip7lhaznu4jnq6/liIbluIPjgIIiLAogICAgICAiZG93bmxvYWRzIjogewogICAgICAgICJtYWNvc19hcm02NCI6IHsKICAgICAgICAgICJ1cmwiOiAiaHR0cHM6Ly9naXRodWIuY29tL3l1c2h1aTIwMjIvTW9sdHNraW4tQnJvd3Nlci9yZWxlYXNlcy9kb3dubG9hZC9jaHJvbWl1bS1rZXJuZWxzL21vbHRza2luLWtlcm5lbC0xNTYuMC44MDc4LjEyOS1tYWNvcy1hcm02NC50YXIuZ3oiLAogICAgICAgICAgInNoYTI1NiI6ICI3NTRjMDZkOGM5YWNmZGZjNTdiMTVhNzllMDJkMDNlZTBmMjlhMWY0NWY3YWZjM2NlOWUyN2MyZjRmOWQ0NDkxIiwKICAgICAgICAgICJzaXplX21iIjogMTc4CiAgICAgICAgfSwKICAgICAgICAid2luZG93c194NjQiOiB7CiAgICAgICAgICAidXJsIjogImh0dHBzOi8vZ2l0aHViLmNvbS95dXNodWkyMDIyL01vbHRza2luLUJyb3dzZXIvcmVsZWFzZXMvZG93bmxvYWQvY2hyb21pdW0ta2VybmVscy9tb2x0c2tpbi1rZXJuZWwtMTU2LjAuODA3OC4xMjktd2luZG93cy14NjQuemlwIiwKICAgICAgICAgICJzaGEyNTYiOiAiMjhjNTMzOGE1MWE4MWM0MmRkNGQ1YTExMzZlMTNkMzhlZDgyMGI4OWRmYjAzY2U2MGY0OTk3MWQ0NDMyNTA4YSIsCiAgICAgICAgICAic2l6ZV9tYiI6IDE5MwogICAgICAgIH0sCiAgICAgICAgImxpbnV4X3g4Nl82NCI6IHsgInVybCI6ICIiLCAic2hhMjU2IjogIiIsICJzaXplX21iIjogMjA1IH0KICAgICAgfQogICAgfQogIF0KfQo=
+{
+  "schema_version": 1,
+  "kernels": [
+    {
+      "version": "159.0.8154.113",
+      "major": 159,
+      "channel": "stable",
+      "channel_label": "Current Stable",
+      "channel_label_zh": "最新稳定版",
+      "commit": "d5259508ce2741a8a95a777bc5322901f84ffbf2",
+      "recommended": true,
+      "description": "Latest Chromium 159 security release (Dec 15-17 CVE backports incl. V8/Skia/ANGLE/Dawn/PDFium) with 10 orthogonal Moltskin C++ patches & V8 stealth.",
+      "description_zh": "最新 Chromium 159 安全版本（含 12 月 15–17 日 252 项含高危 V8/Skia/ANGLE/Dawn 安全修复）与 10 组正交 C++ 补丁 + V8 隐身（macOS 与 Windows 默认主力内核）。",
+      "downloads": {
+        "macos_arm64": {
+          "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.113-macos-arm64-v117.tar.gz",
+          "sha256": "354a17addde2a6a0b221b7e17a2e8b62b2082be9aa31236601c7563f71635ca8",
+          "size_mb": 187
+        },
+        "windows_x64": { "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.113-windows-x64-v117.zip", "sha256": "e6c420bf60b8cc113dff0156f32cc994f6eb6dc26e8d28e5b72125c6676b9803", "size_mb": 202 },
+        "linux_x86_64": { "url": "", "sha256": "", "size_mb": 210 }
+      }
+    },
+    {
+      "version": "159.0.8154.59",
+      "major": 159,
+      "channel": "stable_previous_patch",
+      "channel_label": "Stable (Previous Patch)",
+      "channel_label_zh": "稳定版（上一补丁）",
+      "commit": "feb46ee808abee961e9321277b70b55697d3f8ad",
+      "recommended": true,
+      "description": "Chromium 159.0.8154.59 (v116) previous-patch prebuilt kernel (macOS arm64 39/39, Windows x64 38/38).",
+      "description_zh": "Chromium 159.0.8154.59（v116）上一补丁预编译内核（macOS arm64 39/39、Windows x64 38/38）。",
+      "downloads": {
+        "macos_arm64": {
+          "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.59-macos-arm64-v116.tar.gz",
+          "sha256": "4f213aa82b9dc67d715d9d8a37acf7fd7ae10afa8dd5282123852a006b54f5a1",
+          "size_mb": 186
+        },
+        "windows_x64": { "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.59-windows-x64-v116.zip", "sha256": "1dcb382a3fe692890340fe71ae6fefde6a33de914429a70f2710d68487863241", "size_mb": 202 },
+        "linux_x86_64": { "url": "", "sha256": "", "size_mb": 210 }
+      }
+    },
+    {
+      "version": "158.0.8127.88",
+      "major": 158,
+      "channel": "previous_stable",
+      "channel_label": "Previous Stable (N-1)",
+      "channel_label_zh": "上一代稳定版 (N-1)",
+      "commit": "0cefb18236a23db1ebb6b2bc040fbbaf8cbe759e",
+      "recommended": false,
+      "description": "Previous Stable milestone for smooth rollout and natural N-1 browser version distribution across existing profiles.",
+      "description_zh": "上一代 Stable 里程碑，适合老环境平滑延续与自然版本分布。",
+      "downloads": {
+        "macos_arm64": {
+          "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-158.0.8127.88-macos-arm64.tar.gz",
+          "sha256": "71d7a3b7e35829690f5003c862c3eb39e7f215afac8df10a36cd8fd95e365473",
+          "size_mb": 184
+        },
+        "windows_x64": {
+          "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-158.0.8127.88-windows-x64.zip",
+          "sha256": "48134f4c6b417ab1766e0748e1feeb6d6c6e7e7d3c4ad825e977766cb2f4216d",
+          "size_mb": 199
+        },
+        "linux_x86_64": { "url": "", "sha256": "", "size_mb": 208 }
+      }
+    },
+    {
+      "version": "156.0.8078.129",
+      "major": 156,
+      "channel": "extended_stable",
+      "channel_label": "Extended Stable (ES)",
+      "channel_label_zh": "企业扩展稳定版 (ES)",
+      "commit": "1a2e4e6fe632976b81792a677a258fff32de7c05",
+      "recommended": false,
+      "description": "Google Extended Stable (8-week cycle with bi-weekly CVE security fixes) matching enterprise desktop fleets.",
+      "description_zh": "Google 官方 8 周长周期扩展稳定版（持续合入高危 CVE 安全修复），贴合企业办公终端分布。",
+      "downloads": {
+        "macos_arm64": {
+          "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-156.0.8078.129-macos-arm64.tar.gz",
+          "sha256": "754c06d8c9acfdfc57b15a79e02d03ee0f29a1f45f7afc3ce9e27c2f4f9d4491",
+          "size_mb": 178
+        },
+        "windows_x64": {
+          "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-156.0.8078.129-windows-x64.zip",
+          "sha256": "28c5338a51a81c42dd4d5a1136e13d38ed820b89dfb03ce60f49971d4432508a",
+          "size_mb": 193
+        },
+        "linux_x86_64": { "url": "", "sha256": "", "size_mb": 205 }
+      }
+    }
+  ]
+}
