@@ -619,7 +619,11 @@ def parse_adspower_kv_text(text: str) -> tuple[list[str], list[list[str]], str]:
 def _neutralize_formula(value: str) -> str:
     if not value:
         return ""
-    if value[0] in _FORMULA_PREFIXES and not _PLAIN_NUM_RE.fullmatch(value):
+    stripped = value.lstrip(" \t\r\n")
+    if (
+        value[0] in _FORMULA_PREFIXES
+        or (stripped and stripped[0] in ("=", "+", "-", "@"))
+    ) and not _PLAIN_NUM_RE.fullmatch(value.strip()):
         return "'" + value
     return value
 

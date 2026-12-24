@@ -48,12 +48,40 @@ def _collect_columns(rows: list[dict[str, Any]]) -> list[str]:
     return cols
 
 
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_CSV_PLAIN_NUM_RE = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)$")
+
+
 def _cell_text(val: Any) -> str:
     if val is None:
         return ""
     if isinstance(val, (dict, list)):
         return json.dumps(val, ensure_ascii=False)
     return str(val)
+
+
+def sanitize_csv_cell(val: Any) -> Any:
+    """Neutralize Excel/Sheets CSV formula injection (CWE-1236) while preserving plain numbers."""
+    if val is None:
+        return ""
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return val
+    s = _cell_text(val)
+    if not s:
+        return ""
+    stripped = s.lstrip(" \t\r\n")
+    if (
+        s[0] in _CSV_FORMULA_PREFIXES
+        or (stripped and stripped[0] in ("=", "+", "-", "@"))
+    ) and not _CSV_PLAIN_NUM_RE.fullmatch(s.strip()):
+        return "'" + s
+    return s
+
+
+def sanitize_csv_row(values: list[Any] | tuple[Any, ...]) -> list[Any]:
+    return [sanitize_csv_cell(v) for v in values]
 
 
 def _col_letter(idx_1based: int) -> str:
@@ -214,9 +242,9 @@ def export_dataset(
         sio = io.StringIO()
         writer = csv.writer(sio)
         if cols:
-            writer.writerow(cols)
+            writer.writerow(sanitize_csv_row(cols))
             for r in norm_rows:
-                writer.writerow([_cell_text(r.get(c)) for c in cols])
+                writer.writerow([sanitize_csv_cell(r.get(c)) for c in cols])
         return ("\ufeff" + sio.getvalue()).encode("utf-8"), "text/csv; charset=utf-8", _safe_filename(title, "csv")
 
     if kind == "md":

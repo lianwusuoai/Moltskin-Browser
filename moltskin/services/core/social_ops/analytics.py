@@ -14,7 +14,7 @@ import re
 import time
 from typing import Any
 
-from .. import cdp, config, cookies as cookie_store, db, memory_governor
+from .. import cdp, config, cookies as cookie_store, data_export, db, memory_governor
 
 
 from .common import _new_id, _parse_compact_number, _primary_platform
@@ -360,7 +360,7 @@ def export_analytics_csv() -> str:
         "累计发帖", "点赞", "评论", "更新时间",
     ])
     for a in dash["accounts"]:
-        writer.writerow([
+        writer.writerow(data_export.sanitize_csv_row([
             a["profile_name"],
             a["platform"],
             a["handle"],
@@ -371,6 +371,6 @@ def export_analytics_csv() -> str:
             a["likes_7d"],
             a["comments_7d"],
             a["captured_at"] or "",
-        ])
+        ]))
     return buf.getvalue()
 

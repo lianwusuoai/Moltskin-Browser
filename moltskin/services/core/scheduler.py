@@ -158,21 +158,52 @@ def timezone_from(dt: datetime) -> Any:
     return dt.tzinfo or datetime.now().astimezone().tzinfo
 
 
-def _due_daily(schedule: dict[str, Any], cfg: dict[str, Any]) -> bool:
+def _parse_last_run_local(raw: Any, tz: Any) -> datetime | None:
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=tz)
+    return dt.astimezone(tz)
+
+
+def _due_daily(schedule: dict[str, Any], cfg: dict[str, Any], *, now: datetime | None = None) -> bool:
     try:
         hour, minute = (int(part) for part in str(schedule["time_of_day"]).split(":"))
     except (ValueError, AttributeError):
         return False
-    now = datetime.now().astimezone()
-    if db.local_date(schedule.get("last_run_at")) == now.date():
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
         return False
+    if now is None:
+        cur = datetime.now().astimezone()
+    elif now.tzinfo is None:
+        cur = now.astimezone()
+    else:
+        cur = now
+    tz = timezone_from(cur)
     weekdays = schedule.get("weekdays") or [1, 2, 3, 4, 5, 6, 7]
-    if now.isoweekday() not in weekdays:
-        return False
-    jitter = _daily_jitter_offset_minutes(str(schedule.get("id") or ""), now.strftime("%Y-%m-%d"), int(cfg.get("jitter_minutes") or 0))
-    scheduled = (hour * 60 + minute + jitter) % 1440
-    current = now.hour * 60 + now.minute
-    return 0 <= current - scheduled <= GRACE_MINUTES
+    jitter_max = max(0, int(cfg.get("jitter_minutes") or 0))
+    sched_id = str(schedule.get("id") or "")
+    last_local = _parse_last_run_local(schedule.get("last_run_at"), tz)
+
+    # Evaluate both yesterday (for post-midnight jitter rollover / grace window) and today
+    # without modulo-1440 wraparound so 23:55 + jitter rolls cleanly onto the next day.
+    for day_offset in (-1, 0):
+        base_date = cur.date() + timedelta(days=day_offset)
+        if base_date.isoweekday() not in weekdays:
+            continue
+        jitter = _daily_jitter_offset_minutes(sched_id, base_date.strftime("%Y-%m-%d"), jitter_max)
+        base_dt = datetime(base_date.year, base_date.month, base_date.day, hour, minute, tzinfo=tz)
+        scheduled_dt = base_dt + timedelta(minutes=jitter)
+        delta_sec = (cur - scheduled_dt).total_seconds()
+        if 0 <= delta_sec <= GRACE_MINUTES * 60:
+            if last_local is not None and last_local >= scheduled_dt:
+                continue
+            return True
+    return False
 
 
 def _due_multi_time(schedule: dict[str, Any], cfg: dict[str, Any]) -> bool:

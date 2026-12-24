@@ -31,6 +31,8 @@ BUNDLED_CATALOG_PATH = _PACKAGED_CATALOG if _PACKAGED_CATALOG.is_file() else (RE
 VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+){3}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 MAX_EXTRACTED_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB safety ceiling
+MAX_ARCHIVE_MEMBERS = 50_000                  # Archive entry count ceiling
+_ZIP_CHUNK_BYTES = 256 * 1024                 # 256 KiB streaming zip copy buffer
 MAX_DOWNLOAD_BYTES = 1 * 1024 * 1024 * 1024   # 1 GiB download ceiling
 MAX_DOWNLOAD_REDIRECTS = 5
 
@@ -241,7 +243,10 @@ def _safe_extract_tar(archive_path: Path, dest_dir: Path) -> None:
     dest_resolved = dest_dir.resolve()
     total_bytes = 0
     with tarfile.open(archive_path, "r:*") as tf:
-        for member in tf.getmembers():
+        members = tf.getmembers()
+        if len(members) > MAX_ARCHIVE_MEMBERS:
+            raise KernelError("Kernel archive exceeds maximum allowed entry count")
+        for member in members:
             member_path = Path(member.name)
             if member_path.is_absolute() or ".." in member_path.parts:
                 raise KernelError(f"Unsafe archive member path blocked: {member.name!r}")
@@ -264,23 +269,67 @@ def _safe_extract_tar(archive_path: Path, dest_dir: Path) -> None:
 
 def _safe_extract_zip(archive_path: Path, dest_dir: Path) -> None:
     dest_resolved = dest_dir.resolve()
-    total_bytes = 0
+    total_declared = 0
     with zipfile.ZipFile(archive_path, "r") as zf:
-        for info in zf.infolist():
-            member_path = Path(info.filename)
+        infos = zf.infolist()
+        if len(infos) > MAX_ARCHIVE_MEMBERS:
+            raise KernelError("Kernel archive exceeds maximum allowed entry count")
+        validated: list[tuple[zipfile.ZipInfo, Path]] = []
+        for info in infos:
+            raw_name = info.filename
+            if not raw_name or "\x00" in raw_name:
+                raise KernelError(f"Unsafe zip entry path blocked: {raw_name!r}")
+            if info.flag_bits & 0x1:
+                raise KernelError(f"Encrypted zip entry blocked in kernel archive: {raw_name!r}")
+            norm_name = raw_name.replace("\\", "/")
+            if norm_name.startswith("/") or (len(norm_name) >= 2 and norm_name[1] == ":" and norm_name[0].isalpha()):
+                raise KernelError(f"Unsafe zip entry path blocked: {raw_name!r}")
+            member_path = Path(norm_name)
             if member_path.is_absolute() or ".." in member_path.parts:
-                raise KernelError(f"Unsafe zip entry path blocked: {info.filename!r}")
+                raise KernelError(f"Unsafe zip entry path blocked: {raw_name!r}")
             target = (dest_resolved / member_path).resolve()
             if target != dest_resolved and dest_resolved not in target.parents:
-                raise KernelError(f"Zip entry escapes target directory: {info.filename!r}")
+                raise KernelError(f"Zip entry escapes target directory: {raw_name!r}")
             # Block zip symlinks (Unix mode 0120000)
             unix_mode = (info.external_attr >> 16) & 0o170000
             if unix_mode == 0o120000:
-                raise KernelError(f"Symlink blocked in zip kernel archive: {info.filename!r}")
-            total_bytes += int(info.file_size or 0)
-            if total_bytes > MAX_EXTRACTED_BYTES:
+                raise KernelError(f"Symlink blocked in zip kernel archive: {raw_name!r}")
+            total_declared += max(0, int(info.file_size or 0))
+            if total_declared > MAX_EXTRACTED_BYTES:
                 raise KernelError("Kernel archive exceeds maximum allowed uncompressed size")
-        zf.extractall(dest_resolved)
+            validated.append((info, target))
+
+        # Stream-extract and count ACTUAL decompressed bytes to defeat spoofed zip headers (CWE-409)
+        actual_written = 0
+        for info, target in validated:
+            if info.is_dir() or info.filename.endswith("/"):
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            exceeded = False
+            try:
+                with zf.open(info, "r") as src, target.open("wb") as dst:
+                    while True:
+                        remaining = MAX_EXTRACTED_BYTES - actual_written
+                        chunk = src.read(min(_ZIP_CHUNK_BYTES, remaining + 1))
+                        if not chunk:
+                            break
+                        actual_written += len(chunk)
+                        if actual_written > MAX_EXTRACTED_BYTES:
+                            exceeded = True
+                            break
+                        dst.write(chunk)
+            except (zipfile.BadZipFile, EOFError) as exc:
+                target.unlink(missing_ok=True)
+                raise KernelError(f"Corrupt or tampered zip kernel archive: {exc}") from exc
+            if exceeded:
+                target.unlink(missing_ok=True)
+                raise KernelError("Kernel archive exceeds maximum allowed uncompressed size")
+            # Preserve executable permission bit on POSIX without allowing setuid/setgid/world-write
+            if os.name != "nt":
+                unix_perm = (info.external_attr >> 16) & 0o777
+                if unix_perm & 0o111:
+                    os.chmod(target, unix_perm & 0o755)
 
 
 def extract_kernel_archive(archive_path: Path, dest_dir: Path) -> None:

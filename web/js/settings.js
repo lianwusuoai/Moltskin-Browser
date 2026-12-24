@@ -582,32 +582,58 @@ async function loadUpdateStatus() {
 function scheduleUpdatePolling() {
   if (updatePollTimer) return;
   let sawApplying = false;
-  const startVer = $("updCurrentVer")?.textContent || "";
-  updatePollTimer = setInterval(async () => {
+  let consecErrors = 0;
+  const MAX_CONSEC_ERRORS = 12;
+  const BASE_DELAY_MS = 900;
+  const MAX_BACKOFF_MS = 10000;
+  const rawStart = ($("updCurVer")?.textContent || (typeof PAGE_VERSION === "string" ? PAGE_VERSION : "")).trim();
+  const startVer = rawStart ? (rawStart.startsWith("v") ? rawStart : `v${rawStart}`) : "";
+
+  const stopPoll = () => {
+    if (updatePollTimer) {
+      clearTimeout(updatePollTimer);
+      updatePollTimer = null;
+    }
+  };
+
+  const pollOnce = async () => {
+    updatePollTimer = null;
     try {
       const statusData = await api("/system/update/status");
+      consecErrors = 0;
       renderUpdateView(statusData, null);
       const st = statusData?.job?.state;
       const newVer = statusData?.current_version ? `v${statusData.current_version}` : "";
       if (st === "applying") sawApplying = true;
-      if (sawApplying && (st === "idle" || (startVer && newVer && newVer !== startVer))) {
-        clearInterval(updatePollTimer);
-        updatePollTimer = null;
+      const versionChanged = Boolean(startVer && newVer && newVer !== startVer);
+      if (versionChanged || (sawApplying && st === "idle")) {
+        stopPoll();
         toast(`已升级至 ${newVer || "最新版本"}，正在自动刷新界面…`);
         setTimeout(() => window.location.reload(), 900);
         return;
       }
       if (!["downloading", "verifying", "applying"].includes(st)) {
-        clearInterval(updatePollTimer);
-        updatePollTimer = null;
+        stopPoll();
         if (st === "ready_manual") toast("新版本安装包已下载校验完成并为您打开");
         if (st === "error" && statusData?.job?.error) toast(statusData.job.error, true);
+        return;
       }
+      updatePollTimer = setTimeout(pollOnce, BASE_DELAY_MS);
     } catch (_) {
-      // During macOS self-update apply, daemon restarts briefly — keep polling until it comes back
+      // During macOS self-update apply, daemon restarts briefly — back off with a bounded retry ceiling
       sawApplying = true;
+      consecErrors += 1;
+      if (consecErrors >= MAX_CONSEC_ERRORS) {
+        stopPoll();
+        toast("更新状态轮询失败，请稍后手动刷新页面查看版本", true);
+        return;
+      }
+      const delay = Math.min(MAX_BACKOFF_MS, Math.round(BASE_DELAY_MS * Math.pow(1.6, consecErrors - 1)));
+      updatePollTimer = setTimeout(pollOnce, delay);
     }
-  }, 900);
+  };
+
+  updatePollTimer = setTimeout(pollOnce, BASE_DELAY_MS);
 }
 
 $("updCheckBtn").onclick = async () => {

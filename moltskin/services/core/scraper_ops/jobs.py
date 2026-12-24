@@ -28,7 +28,7 @@ from typing import Any
 import urllib.parse
 import urllib.request
 
-from .. import cdp, config, db, memory_governor, social_ops
+from .. import cdp, config, data_export, db, memory_governor, social_ops
 
 
 from .extractors import (
@@ -728,11 +728,11 @@ def export_records_csv(job_id: str | None = None) -> str:
     buf = io.StringIO()
     writer = csv.writer(buf)
     headers = ["record_id", "job_name", "template_key", "source_url", "window_name", "exported_to_social", "captured_at", *all_keys]
-    writer.writerow(headers)
+    writer.writerow(data_export.sanitize_csv_row(headers))
     for r in records:
         data = r.get("data") or {}
         writer.writerow(
-            [
+            data_export.sanitize_csv_row([
                 r["id"],
                 r.get("job_name") or "",
                 r.get("template_key") or "",
@@ -741,7 +741,7 @@ def export_records_csv(job_id: str | None = None) -> str:
                 "yes" if r.get("exported_to_social") else "no",
                 r["captured_at"],
                 *[str(data.get(k, "")) for k in all_keys],
-            ]
+            ])
         )
     return buf.getvalue()
 

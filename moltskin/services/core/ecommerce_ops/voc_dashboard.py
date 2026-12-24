@@ -24,7 +24,7 @@ import io
 import sqlite3
 from typing import Any
 
-from .. import config, cookies as cookie_store, db, secret_store, social_accounts
+from .. import config, cookies as cookie_store, data_export, db, secret_store, social_accounts
 
 
 from .constants import (
@@ -507,7 +507,7 @@ def export_stores_csv() -> str:
     )
     for s in dash["stores"]:
         writer.writerow(
-            [
+            data_export.sanitize_csv_row([
                 s["store_name"], s["platform"], s["region"], s.get("profile_name") or "",
                 "yes" if s["store_guard_enabled"] else "no",
                 s.get("bound_exit_ip") or "", s.get("proxy_exit_ip") or "",
@@ -515,6 +515,6 @@ def export_stores_csv() -> str:
                 s.get("pending_payout") or 0.0, s.get("acos") or 0.0, s.get("return_rate") or 0.0,
                 s["unshipped_urgent"], s["low_stock_skus"], s["negative_reviews_7d"],
                 s["unread_tickets"], s.get("last_patrol_at") or "",
-            ]
+            ])
         )
     return buf.getvalue()

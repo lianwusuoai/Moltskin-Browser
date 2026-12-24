@@ -12,7 +12,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
-from moltskin.services.core import cdp, config, db, extensions_loader, scraper_ops, security
+from moltskin.services.core import cdp, config, data_export, db, extensions_loader, scraper_ops, security
 
 router = APIRouter(tags=["scraper-ops"])
 
@@ -115,17 +115,17 @@ def _export_filtered_records_csv(records: list[dict[str, Any]]) -> str:
                 keys.append(k)
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(["id", "job_id", "source_url", "profile_id", "captured_at", *keys])
+    writer.writerow(data_export.sanitize_csv_row(["id", "job_id", "source_url", "profile_id", "captured_at", *keys]))
     for r in records:
         data = r.get("data") if isinstance(r.get("data"), dict) else {}
-        writer.writerow([
+        writer.writerow(data_export.sanitize_csv_row([
             r.get("id") or "",
             r.get("job_id") or "",
             r.get("source_url") or "",
             r.get("profile_id") or "",
             r.get("captured_at") or "",
             *[data.get(k, "") for k in keys],
-        ])
+        ]))
     return buf.getvalue()
 
 

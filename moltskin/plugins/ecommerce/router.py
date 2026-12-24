@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
-from moltskin.services.core import db, ecommerce_ops, launcher, security
+from moltskin.services.core import data_export, db, ecommerce_ops, launcher, security
 
 router = APIRouter(tags=["ecommerce-ops"])
 
@@ -108,7 +108,7 @@ def api_export_ecommerce_stores_csv(request: Request):
             "unshipped_urgent", "low_stock_skus", "negative_reviews_7d", "unread_tickets", "last_patrol_at",
         ])
         for s in dash["stores"]:
-            writer.writerow([
+            writer.writerow(data_export.sanitize_csv_row([
                 s["store_name"], s["platform"], s["region"], s.get("profile_name") or "",
                 "yes" if s["store_guard_enabled"] else "no",
                 s.get("bound_exit_ip") or "", s.get("proxy_exit_ip") or "",
@@ -116,7 +116,7 @@ def api_export_ecommerce_stores_csv(request: Request):
                 s.get("pending_payout") or 0.0, s.get("acos") or 0.0, s.get("return_rate") or 0.0,
                 s["unshipped_urgent"], s["low_stock_skus"], s["negative_reviews_7d"],
                 s["unread_tickets"], s.get("last_patrol_at") or "",
-            ])
+            ]))
         csv_text = "\ufeff" + buf.getvalue()
     return Response(
         content=csv_text.encode("utf-8"),

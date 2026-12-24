@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, StrictBool, StrictInt
 
-from moltskin.services.core import cdp, db, launcher, security, social_ops, task_state
+from moltskin.services.core import cdp, data_export, db, launcher, security, social_ops, task_state
 from moltskin.services.routers.social_suite import _local_media_scope_denied
 
 router = APIRouter(tags=["social-ops"])
@@ -371,7 +371,7 @@ def api_export_social_analytics_csv(request: Request):
             "累计发帖", "点赞", "评论", "更新时间",
         ])
         for a in dash["accounts"]:
-            writer.writerow([
+            writer.writerow(data_export.sanitize_csv_row([
                 a["profile_name"],
                 a["platform"],
                 a["handle"],
@@ -382,7 +382,7 @@ def api_export_social_analytics_csv(request: Request):
                 a["likes_7d"],
                 a["comments_7d"],
                 a["captured_at"] or "",
-            ])
+            ]))
         csv_text = "\ufeff" + buf.getvalue()
     return Response(
         content=csv_text.encode("utf-8"),
