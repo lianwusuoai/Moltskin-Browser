@@ -39,8 +39,8 @@ jobs:
         run: python -m pytest -q tests
 
   native-chromium-macos:
-    name: Native Chromium 159 (macOS ARM64)
-    runs-on: macos-latest
+    name: Native Chromium 159 (macOS 15 ARM64)
+    runs-on: macos-15
     timeout-minutes: 35
     env:
       MOLTSKIN_TEST_NATIVE_BROWSERS: "1"
