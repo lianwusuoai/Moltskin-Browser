@@ -192,10 +192,12 @@ def test_issue97_randomize_chromium_excludes_existing_and_preserves_manual_local
         remaining_sig = linux_cands[3]["hardware_signature"]
 
         # Create a target profile with manual ja-JP locale and explicit blocked/disabled policies
+        # (start on a non-Linux platform so Linux host's random_auto default does not consume linux_cands[3]).
         target = client.post(
             "/api/v1/profiles",
             json={
                 "name": "Manual-Policy-Target",
+                "chromium_platform": "macos:15.5.0:arm64",
                 "browser_language": "ja-JP",
                 "browser_timezone": "Asia/Tokyo",
                 "geolocation": "blocked",

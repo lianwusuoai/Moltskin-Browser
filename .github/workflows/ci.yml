@@ -63,7 +63,7 @@ jobs:
       - name: Fetch, verify SHA-256 & unpack Chromium 159 kernel
         run: |
           python scripts/ci_fetch_kernel.py \
-            --version 159.0.8154.59 \
+            --version 159.0.8154.113 \
             --cache-dir ~/.cache/moltskin-ci-kernels \
             --dest-dir "${RUNNER_TEMP}/moltskin-chromium"
       - name: 20-Surface Fingerprint Benchmark (all 10 C++ patches)

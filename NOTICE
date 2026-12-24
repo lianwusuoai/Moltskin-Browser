@@ -8,7 +8,7 @@ Trademark & Official Distribution:
   Official releases: https://github.com/yushui2022/Moltskin-Browser/releases
 
 Browser Engine:
-Moltskin Chromium (10 orthogonal C++ subsystem patches 0001..0010 applied to upstream Chromium 159.0.8154.59)
+Moltskin Chromium (10 orthogonal C++ subsystem patches 0001..0010 applied to upstream Chromium 159.0.8154.113)
   https://www.chromium.org/
   BSD-3-Clause License and third-party licenses bundled in Chromium's
   `about:credits` (`chrome://credits`).

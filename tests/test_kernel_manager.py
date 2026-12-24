@@ -81,6 +81,7 @@ def test_list_kernels_api_returns_curated_three_versions():
     assert resp.status_code == 200
     data = resp.json()["data"]
     versions = [k["version"] for k in data["kernels"]]
+    assert "159.0.8154.113" in versions
     assert "159.0.8154.59" in versions
     assert "158.0.8127.88" in versions
     assert "156.0.8078.129" in versions

@@ -2,15 +2,35 @@
   "schema_version": 1,
   "kernels": [
     {
-      "version": "159.0.8154.59",
+      "version": "159.0.8154.113",
       "major": 159,
       "channel": "stable",
       "channel_label": "Current Stable",
       "channel_label_zh": "最新稳定版",
+      "commit": "d5259508ce2741a8a95a777bc5322901f84ffbf2",
+      "recommended": true,
+      "description": "Latest Chromium 159 security release (Dec 15-17 CVE backports incl. V8/Skia/ANGLE/Dawn/PDFium) with 10 orthogonal Moltskin C++ patches & V8 stealth.",
+      "description_zh": "最新 Chromium 159 安全版本（含 12 月 15–17 日 252 项含高危 V8/Skia/ANGLE/Dawn 安全修复）与 10 组正交 C++ 补丁 + V8 隐身（macOS 默认主力内核）。",
+      "downloads": {
+        "macos_arm64": {
+          "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.113-macos-arm64-v117.tar.gz",
+          "sha256": "354a17addde2a6a0b221b7e17a2e8b62b2082be9aa31236601c7563f71635ca8",
+          "size_mb": 187
+        },
+        "windows_x64": { "url": "", "sha256": "", "size_mb": 202 },
+        "linux_x86_64": { "url": "", "sha256": "", "size_mb": 210 }
+      }
+    },
+    {
+      "version": "159.0.8154.59",
+      "major": 159,
+      "channel": "stable_previous_patch",
+      "channel_label": "Stable (Previous Patch · Windows x64)",
+      "channel_label_zh": "稳定版（Windows 当前包）",
       "commit": "feb46ee808abee961e9321277b70b55697d3f8ad",
       "recommended": true,
-      "description": "Latest Chromium Stable milestone with current security backports and 10 orthogonal Moltskin C++ patches.",
-      "description_zh": "最新 Chromium Stable 里程碑，含最新安全修复与 10 组正交 Moltskin C++ 补丁（默认主力内核）。",
+      "description": "Chromium 159.0.8154.59 (v116) prebuilt kernel for Windows x64 while 159.0.8154.113 Windows binary rebuild is pending.",
+      "description_zh": "Chromium 159.0.8154.59（v116）预编译内核，供 Windows x64 在 159.0.8154.113 构建上传前过渡使用。",
       "downloads": {
         "macos_arm64": {
           "url": "https://github.com/yushui2022/Moltskin-Browser/releases/download/chromium-kernels/moltskin-kernel-159.0.8154.59-macos-arm64-v116.tar.gz",
