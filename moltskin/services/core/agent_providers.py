@@ -2,15 +2,33 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import functools
 import re
+import threading
 import time
 from typing import Any
+from urllib.parse import urlsplit
 import uuid
 
 import httpx
 
 from . import db
 from .secret_store import decrypt, encrypt
+
+# Serializes read-modify-write cycles on the single encrypted provider vault setting so
+# concurrent speed tests / saves never clobber each other's telemetry or credentials.
+_VAULT_LOCK = threading.RLock()
+_TELEMETRY_KEYS = ("last_latency_ms", "last_test_ok", "last_test_at", "last_test_error")
+
+
+def _vault_locked(fn):
+    @functools.wraps(fn)
+    def _wrapper(*args, **kwargs):
+        with _VAULT_LOCK:
+            return fn(*args, **kwargs)
+
+    return _wrapper
 
 DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 DEEPSEEK_MODELS = ("deepseek-chat", "deepseek-flash", "deepseek-reasoner", "deepseek-v4-pro")
@@ -816,6 +834,7 @@ def _disambiguate_provider_name(base_name: str, vault: dict[str, Any]) -> str:
     return f"{clean} {seq}"
 
 
+@_vault_locked
 def create_custom_provider(payload: dict[str, Any] | None = None) -> dict[str, Any]:
     """Create an additional user-defined OpenAI/Anthropic-compatible provider profile (Issue #71 & CC-Switch presets)."""
     body = payload if isinstance(payload, dict) else {}
@@ -896,6 +915,7 @@ def create_custom_provider(payload: dict[str, Any] | None = None) -> dict[str, A
     return {"id": pid, "provider": created_info, "config": cfg}
 
 
+@_vault_locked
 def duplicate_provider(provider_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     """Clone an existing built-in or custom provider channel into a new switchable entry."""
     body = payload if isinstance(payload, dict) else {}
@@ -950,6 +970,7 @@ def duplicate_provider(provider_id: str, payload: dict[str, Any] | None = None) 
     return {"id": pid, "provider": created_info, "config": cfg}
 
 
+@_vault_locked
 def clear_provider_config(provider_id: str) -> dict[str, Any]:
     """Clear stored credentials, custom base_url, and telemetry on a built-in provider."""
     pid = str(provider_id or "").strip()
@@ -974,6 +995,7 @@ def clear_provider_config(provider_id: str) -> dict[str, Any]:
     return {"cleared": pid, "config": get_agent_config()}
 
 
+@_vault_locked
 def delete_custom_provider(provider_id: str) -> dict[str, Any]:
     """Delete a user-created custom compatible provider profile."""
     pid = str(provider_id or "").strip()
@@ -995,6 +1017,7 @@ def delete_custom_provider(provider_id: str) -> dict[str, Any]:
     return {"deleted": pid, "config": get_agent_config()}
 
 
+@_vault_locked
 def update_agent_config(payload: dict[str, Any]) -> dict[str, Any]:
     vault = _load_provider_vault()
     all_metas = _all_provider_metas(vault)
@@ -1052,6 +1075,9 @@ def update_agent_config(payload: dict[str, Any]) -> dict[str, Any]:
             if current_prov == "deepseek":
                 db.set_setting(SETTING_API_KEY, "")
         elif key_val:
+            if key_val != _provider_key(current_prov, entry, ""):
+                for k in _TELEMETRY_KEYS:
+                    entry.pop(k, None)
             enc_key = encrypt(key_val) or ""
             entry["api_key"] = enc_key
             if current_prov == "deepseek":
@@ -1232,6 +1258,52 @@ def fetch_provider_models(
     # Persist fetched models (and base_url / api_key if supplied) into provider vault.
     # If a bare host URL succeeded via `/v1/models` or Ollama `/api/tags`, normalize to `<origin>/v1`
     # so subsequent OpenAI-compatible `/chat/completions` calls hit the working endpoint directly.
+    with _VAULT_LOCK:
+        _persist_fetched_models(
+            prov_id,
+            models,
+            matched_url=matched_url,
+            effective_proto=effective_proto,
+            proto_override=proto,
+            base_url_override=base_url_override,
+            api_key_override=api_key_override,
+        )
+
+    return {
+        "provider": prov_id,
+        "provider_name": prov_name,
+        "count": len(models),
+        "models": models,
+        "config": get_agent_config(),
+    }
+
+
+_NON_CHAT_MODEL_TOKENS = (
+    "embed", "whisper", "tts", "dall-e", "dalle", "moderation", "rerank", "audio",
+    "transcribe", "image-gen", "gpt-image", "codex", "realtime", "babbage", "davinci", "search-preview",
+)
+
+
+def _pick_default_chat_model(model_ids: list[str]) -> str:
+    """Choose the first general chat model, skipping embedding / audio / image / code-review helpers."""
+    for mid in model_ids:
+        low = str(mid or "").lower()
+        if low and not any(tok in low for tok in _NON_CHAT_MODEL_TOKENS):
+            return str(mid)
+    return str(model_ids[0]) if model_ids else ""
+
+
+def _persist_fetched_models(
+    prov_id: str,
+    models: list[dict[str, str]],
+    *,
+    matched_url: str,
+    effective_proto: str,
+    proto_override: str,
+    base_url_override: str,
+    api_key_override: str,
+) -> None:
+    proto = proto_override
     vault = _load_provider_vault()
     all_metas = _all_provider_metas(vault)
     entry = dict(vault.get(prov_id) or {})
@@ -1257,19 +1329,11 @@ def fetch_provider_models(
             db.set_setting(SETTING_API_KEY, enc_key)
     entry["fetched_models"] = models
     cur_model = str(entry.get("model") or "").strip()
-    fetched_ids = {m["id"] for m in models}
+    fetched_ids = [m["id"] for m in models]
     if not cur_model or cur_model not in fetched_ids:
-        entry["model"] = models[0]["id"]
+        entry["model"] = _pick_default_chat_model(fetched_ids)
     vault[prov_id] = entry
     db.set_setting(SETTING_PROVIDER_VAULT, vault)
-
-    return {
-        "provider": prov_id,
-        "provider_name": prov_name,
-        "count": len(models),
-        "models": models,
-        "config": get_agent_config(),
-    }
 
 
 def transcribe_audio_base64(
@@ -1352,20 +1416,21 @@ def _persist_provider_test_telemetry(
     pid = str(provider_id or "").strip()
     if not pid:
         return
-    vault = _load_provider_vault()
-    all_metas = _all_provider_metas(vault)
-    if pid not in all_metas:
-        return
-    entry = dict(vault.get(pid) or {})
-    entry["last_test_ok"] = bool(ok)
-    entry["last_test_at"] = time.time()
-    entry["last_test_error"] = (error or "").strip()[:200] if not ok else ""
-    if latency_ms is not None:
-        entry["last_latency_ms"] = max(0, int(latency_ms))
-    elif not ok:
-        entry.pop("last_latency_ms", None)
-    vault[pid] = entry
-    db.set_setting(SETTING_PROVIDER_VAULT, vault)
+    with _VAULT_LOCK:
+        vault = _load_provider_vault()
+        all_metas = _all_provider_metas(vault)
+        if pid not in all_metas:
+            return
+        entry = dict(vault.get(pid) or {})
+        entry["last_test_ok"] = bool(ok)
+        entry["last_test_at"] = time.time()
+        entry["last_test_error"] = (error or "").strip()[:200] if not ok else ""
+        if latency_ms is not None:
+            entry["last_latency_ms"] = max(0, int(latency_ms))
+        elif not ok:
+            entry.pop("last_latency_ms", None)
+        vault[pid] = entry
+        db.set_setting(SETTING_PROVIDER_VAULT, vault)
 
 
 def test_deepseek_connection(
@@ -1374,6 +1439,8 @@ def test_deepseek_connection(
     provider_override: str = "",
     base_url_override: str = "",
     protocol_override: str = "",
+    *,
+    include_config: bool = True,
 ) -> dict[str, Any]:
     target = resolve_model_target(
         model_override,
@@ -1383,6 +1450,22 @@ def test_deepseek_connection(
     prov_id = target["provider"]
     proto = str(protocol_override or "").strip().lower()
     effective_proto = proto if proto in VALID_PROTOCOLS else target["protocol"]
+
+    # Only record card telemetry when testing the *saved* line (not unsaved editor overrides).
+    base_ov = (base_url_override or "").strip().rstrip("/")
+    saved_base = (
+        resolve_model_target("", provider_override=prov_id)["base_url"].strip().rstrip("/")
+        if base_ov
+        else base_ov
+    )
+    pristine = (
+        not (api_key_override or "").strip()
+        and (not base_ov or base_ov == saved_base)
+        and (not proto or proto == target["protocol"])
+    )
+    def _record(pid: str, **kw: Any) -> None:
+        if pristine:
+            _persist_provider_test_telemetry(pid, **kw)
     key = api_key_override.strip() or target["api_key"]
     if not key and _is_local_url(target["base_url"]):
         key = "local"
@@ -1437,7 +1520,7 @@ def test_deepseek_connection(
                     break
     except httpx.HTTPError as exc:
         msg = f"连接 {prov_name} 接口失败：{exc}"
-        _persist_provider_test_telemetry(prov_id, ok=False, error=msg)
+        _record(prov_id, ok=False, error=msg)
         raise AgentError(msg) from exc
 
     assert resp is not None
@@ -1450,7 +1533,7 @@ def test_deepseek_connection(
         except Exception:  # noqa: BLE001
             detail = resp.text[:200]
         msg = f"{prov_name} 接口返回 HTTP {resp.status_code}：{detail}"
-        _persist_provider_test_telemetry(prov_id, ok=False, latency_ms=latency_ms, error=msg)
+        _record(prov_id, ok=False, latency_ms=latency_ms, error=msg)
         raise AgentError(msg)
 
     try:
@@ -1458,40 +1541,256 @@ def test_deepseek_connection(
     except Exception as exc:  # noqa: BLE001
         snippet = resp.text.strip()[:160]
         msg = f"{prov_name} 接口返回了非 JSON 响应（请检查 Base URL 是否缺少 /v1）：{snippet}"
-        _persist_provider_test_telemetry(prov_id, ok=False, latency_ms=latency_ms, error=msg)
+        _record(prov_id, ok=False, latency_ms=latency_ms, error=msg)
         raise AgentError(msg) from exc
 
     if not isinstance(body, dict):
         msg = f"{prov_name} 接口返回了非对象 JSON 响应，请检查 Base URL 是否正确"
-        _persist_provider_test_telemetry(prov_id, ok=False, latency_ms=latency_ms, error=msg)
+        _record(prov_id, ok=False, latency_ms=latency_ms, error=msg)
         raise AgentError(msg)
     err_obj = body.get("error")
     if err_obj:
         detail = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)
         msg = f"{prov_name} 接口返回错误：{detail}"
-        _persist_provider_test_telemetry(prov_id, ok=False, latency_ms=latency_ms, error=msg)
+        _record(prov_id, ok=False, latency_ms=latency_ms, error=msg)
         raise AgentError(msg)
     if effective_proto == "anthropic":
         if not isinstance(body.get("content"), list):
             msg = f"{prov_name} 接口响应缺少 content 字段，请检查 Anthropic 接口地址与模型名"
-            _persist_provider_test_telemetry(prov_id, ok=False, latency_ms=latency_ms, error=msg)
+            _record(prov_id, ok=False, latency_ms=latency_ms, error=msg)
             raise AgentError(msg)
     else:
         if not isinstance(body.get("choices"), list) or not body["choices"]:
             msg_hint = str(body.get("msg") or body.get("message") or "").strip()
             extra = f"（{msg_hint}）" if msg_hint else "（响应缺少 choices 字段，请检查 Base URL 是否正确）"
             msg = f"{prov_name} 接口未返回标准对话结果{extra}"
-            _persist_provider_test_telemetry(prov_id, ok=False, latency_ms=latency_ms, error=msg)
+            _record(prov_id, ok=False, latency_ms=latency_ms, error=msg)
             raise AgentError(msg)
 
-    _persist_provider_test_telemetry(prov_id, ok=True, latency_ms=latency_ms)
-    return {
+    _record(prov_id, ok=True, latency_ms=latency_ms)
+    res: dict[str, Any] = {
         "ok": True,
         "provider": prov_id,
         "provider_name": prov_name,
         "model": body.get("model", model),
         "latency_ms": latency_ms,
+        "telemetry_saved": pristine,
+    }
+    if include_config:
+        res["config"] = get_agent_config()
+    return res
+
+
+def speedtest_providers(provider_ids: list[str] | None = None, *, max_workers: int = 6) -> dict[str, Any]:
+    """Concurrently ping every usable provider line and persist latency telemetry for each card."""
+    wanted = {str(x).strip() for x in (provider_ids or []) if str(x).strip()}
+    cfg = get_agent_config()
+    targets = [
+        p for p in cfg["providers"]
+        if (p.get("has_api_key") or p.get("is_local")) and (not wanted or p["id"] in wanted)
+    ]
+
+    def _one(p: dict[str, Any]) -> dict[str, Any]:
+        try:
+            r = test_deepseek_connection(provider_override=p["id"], include_config=False)
+            return {"provider": p["id"], "name": p["name"], "ok": True, "latency_ms": r["latency_ms"], "error": ""}
+        except Exception as exc:  # noqa: BLE001
+            return {"provider": p["id"], "name": p["name"], "ok": False, "latency_ms": None, "error": str(exc)[:200]}
+
+    results: list[dict[str, Any]] = []
+    if targets:
+        with ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(targets)))) as pool:
+            results = list(pool.map(_one, targets))
+    return {
+        "results": results,
+        "total": len(results),
+        "ok_count": sum(1 for r in results if r["ok"]),
         "config": get_agent_config(),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Smart paste: detect API key / Base URL / protocol from free-form text
+# ---------------------------------------------------------------------------
+
+_PASTE_URL_RE = re.compile(r"https?://[^\s'\"<>，。；、）)\]`]+", re.I)
+_PASTE_KEY_RES = (
+    re.compile(r"(?<![A-Za-z0-9])(sk-ant-[A-Za-z0-9_\-]{16,})"),
+    re.compile(r"(?<![A-Za-z0-9])(sk-or-v1-[A-Za-z0-9]{16,})"),
+    re.compile(r"(?<![A-Za-z0-9])(sk-proj-[A-Za-z0-9_\-]{16,})"),
+    re.compile(r"(?<![A-Za-z0-9])(sk-[A-Za-z0-9_\-]{16,})"),
+    re.compile(r"(?<![A-Za-z0-9])(AIza[0-9A-Za-z_\-]{30,})"),
+    re.compile(r"(?<![A-Za-z0-9])(xai-[A-Za-z0-9]{16,})"),
+)
+_PASTE_LABELED_KEY_RE = re.compile(
+    r"(?:api[_\s-]?key|apikey|auth[_\s-]?token|token|secret|密钥|令牌|key)\s*[:=：]\s*[\"']?([A-Za-z0-9_\-.]{16,})",
+    re.I,
+)
+_HOST_PRESET_MAP: tuple[tuple[str, str], ...] = (
+    ("api.deepseek.com", "deepseek"),
+    ("api.openai.com", "openai"),
+    ("api.anthropic.com", "anthropic"),
+    ("generativelanguage.googleapis.com", "gemini"),
+    ("dashscope.aliyuncs.com", "qwen"),
+    ("volces.com", "volcengine"),
+    ("api.moonshot.cn", "moonshot"),
+    ("openrouter.ai", "openrouter"),
+    ("bigmodel.cn", "zhipu"),
+    ("api.x.ai", "xai"),
+    ("siliconflow.cn", "siliconflow"),
+    ("aihubmix.com", "aihubmix"),
+    ("302.ai", "302ai"),
+)
+_LOCAL_PORT_PRESETS = {11434: "ollama", 1234: "lmstudio", 8000: "vllm"}
+_KEY_PREFIX_PRESETS = (("sk-ant-", "anthropic"), ("sk-or-v1-", "openrouter"), ("AIza", "gemini"), ("xai-", "xai"), ("sk-proj-", "openai"))
+
+
+def _normalize_pasted_base_url(raw: str) -> str:
+    url = (raw or "").strip().rstrip("/.,;")
+    for suffix in ("/chat/completions", "/completions", "/messages", "/models"):
+        if url.lower().endswith(suffix):
+            url = url[: -len(suffix)].rstrip("/")
+    return url[:300]
+
+
+def _mask_for_preview(key: str) -> str:
+    return _mask_secret(key) if key else ""
+
+
+def parse_provider_paste(text: str) -> dict[str, Any]:
+    """Detect API key, Base URL, protocol and the best matching preset from pasted free-form text."""
+    raw = str(text or "")[:8000]
+    urls = [_normalize_pasted_base_url(u) for u in _PASTE_URL_RE.findall(raw)]
+    base_url = next((u for u in urls if u), "")
+    scrubbed = _PASTE_URL_RE.sub(" ", raw)
+
+    api_key = ""
+    for rx in _PASTE_KEY_RES:
+        m = rx.search(scrubbed)
+        if m:
+            api_key = m.group(1)
+            break
+    if not api_key:
+        m = _PASTE_LABELED_KEY_RE.search(scrubbed)
+        if m:
+            api_key = m.group(1)
+
+    host = ""
+    port: int | None = None
+    path = ""
+    if base_url:
+        try:
+            parts = urlsplit(base_url)
+            host = (parts.hostname or "").lower()
+            port = parts.port
+            path = (parts.path or "").lower()
+        except ValueError:
+            host = ""
+    is_local = _is_local_url(base_url) if base_url else False
+
+    preset_id = ""
+    if host:
+        for suffix, pid in _HOST_PRESET_MAP:
+            if host == suffix or host.endswith("." + suffix):
+                preset_id = pid
+                break
+        if not preset_id and is_local and port in _LOCAL_PORT_PRESETS:
+            preset_id = _LOCAL_PORT_PRESETS[port]
+    if not preset_id and not base_url and api_key:
+        for prefix, pid in _KEY_PREFIX_PRESETS:
+            if api_key.startswith(prefix):
+                preset_id = pid
+                break
+
+    preset = _PRESET_BY_ID.get(preset_id)
+    low = raw.lower()
+    if preset:
+        protocol = preset["protocol"]
+    elif api_key.startswith("sk-ant-") or "anthropic" in low or "/anthropic" in path or "claude" in host:
+        protocol = "anthropic"
+    else:
+        protocol = "openai"
+    if not preset_id and (base_url or api_key):
+        preset_id = "anthropic_relay" if protocol == "anthropic" else "openai_relay"
+        preset = _PRESET_BY_ID.get(preset_id)
+
+    builtin_id = str((preset or {}).get("builtin_id") or "")
+    return {
+        "api_key": api_key,
+        "masked_key": _mask_for_preview(api_key),
+        "base_url": base_url,
+        "host": host,
+        "protocol": protocol,
+        "preset_id": preset_id,
+        "preset_name": (preset or {}).get("name", ""),
+        "builtin_id": builtin_id,
+        "is_local": is_local,
+        "is_generic_relay": preset_id in ("openai_relay", "anthropic_relay"),
+    }
+
+
+def quick_import_provider(text: str, *, activate: bool | None = None, fetch_models: bool = True) -> dict[str, Any]:
+    """Create (or fill) a provider line from pasted text, then best-effort pull its model list."""
+    info = parse_provider_paste(text)
+    if not info["api_key"] and not info["is_local"]:
+        raise ValueError("未识别到 API Key，请粘贴形如 sk-xxxx 的密钥（本地 Ollama / LM Studio 可只填接口地址）")
+    if info["is_generic_relay"] and not info["base_url"]:
+        raise ValueError("仅凭该密钥无法判断服务商，请同时粘贴接口地址（Base URL，如 https://api.example.com/v1）")
+
+    cfg = get_agent_config()
+    usable = [p for p in cfg["providers"] if p.get("has_api_key") or p.get("is_local")]
+    should_activate = bool(activate) if activate is not None else not usable
+
+    pid = ""
+    created = False
+    builtin = info["builtin_id"]
+    if builtin and builtin in AGENT_PROVIDERS:
+        bp = next((p for p in cfg["providers"] if p["id"] == builtin), None)
+        if bp is not None and not bp.get("has_api_key"):
+            payload: dict[str, Any] = {"provider": builtin, "activate": should_activate}
+            if info["api_key"]:
+                payload["api_key"] = info["api_key"]
+            if info["base_url"] and info["base_url"].rstrip("/") != str(bp["default_base_url"]).rstrip("/"):
+                payload["base_url"] = info["base_url"]
+            update_agent_config(payload)
+            pid = builtin
+
+    if not pid:
+        preset = _PRESET_BY_ID.get(info["preset_id"]) or {}
+        name = info["host"] if info["is_generic_relay"] and info["host"] else ""
+        res = create_custom_provider(
+            {
+                "preset_id": info["preset_id"],
+                "name": name,
+                "protocol": info["protocol"],
+                "base_url": info["base_url"] or str(preset.get("default_base_url") or ""),
+                "api_key": info["api_key"],
+                "activate": should_activate,
+            }
+        )
+        pid = res["id"]
+        created = True
+
+    fetched_count = 0
+    fetch_error = ""
+    if fetch_models:
+        try:
+            fetched_count = int(fetch_provider_models(provider_override=pid)["count"])
+        except Exception as exc:  # noqa: BLE001
+            fetch_error = str(exc)[:200]
+
+    final_cfg = get_agent_config()
+    prov_info = next(p for p in final_cfg["providers"] if p["id"] == pid)
+    detected = {k: v for k, v in info.items() if k != "api_key"}
+    return {
+        "id": pid,
+        "created": created,
+        "activated": final_cfg["provider"] == pid,
+        "detected": detected,
+        "fetched_count": fetched_count,
+        "fetch_error": fetch_error,
+        "provider": prov_info,
+        "config": final_cfg,
     }
 
 

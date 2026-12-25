@@ -1,4 +1,159 @@
 /* Side Agent cards & voice: voice dictation, markdown renderer, dataset & interactive confirm cards. */
+/* ---------------- Turn Bubbles, Relative Timestamps & Action Toolbars ---------------- */
+function formatAgentTurnTime(tsInput) {
+  if (!tsInput) return "";
+  const d = tsInput instanceof Date ? tsInput : new Date(tsInput);
+  if (!Number.isFinite(d.getTime())) return "";
+  const diffSec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+  const lang = (window.MoltskinI18n && window.MoltskinI18n.getLang && window.MoltskinI18n.getLang()) || "zh-CN";
+  const isZh = String(lang).startsWith("zh");
+  const isTw = lang === "zh-TW";
+  if (diffSec < 45) return isTw ? "剛剛" : (isZh ? "刚刚" : "just now");
+  if (diffSec < 3600) {
+    const m = Math.max(1, Math.floor(diffSec / 60));
+    return isTw ? `${m} 分鐘前` : (isZh ? `${m} 分钟前` : `${m}m ago`);
+  }
+  if (diffSec < 86400) {
+    const h = Math.floor(diffSec / 3600);
+    return isTw ? `${h} 小時前` : (isZh ? `${h} 小时前` : `${h}h ago`);
+  }
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const hm = d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  if (dayStart === todayStart - 86400000) {
+    return isZh ? `昨天 ${hm}` : `Yesterday ${hm}`;
+  }
+  const md = `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+  return d.getFullYear() === now.getFullYear() ? md : `${d.getFullYear()}/${md}`;
+}
+
+function refreshAgentTurnTimes() {
+  document.querySelectorAll("#agentTimeline time.agent-turn-time[data-ts]").forEach((el) => {
+    const txt = formatAgentTurnTime(el.dataset.ts);
+    if (txt && el.textContent !== txt) el.textContent = txt;
+  });
+}
+setInterval(refreshAgentTurnTimes, 30000);
+
+function flashAgentTurnBtn(btn) {
+  if (!btn) return;
+  const useEl = btn.querySelector("use");
+  const prevHref = useEl ? (useEl.getAttribute("href") || "#i-copy") : "";
+  if (useEl) useEl.setAttribute("href", "#i-check");
+  btn.classList.add("is-done");
+  clearTimeout(btn._flashTimer);
+  btn._flashTimer = setTimeout(() => {
+    if (useEl && prevHref) useEl.setAttribute("href", prevHref);
+    btn.classList.remove("is-done");
+  }, 1400);
+}
+
+function buildAgentUserTurnEl({ text = "", pinned = [], endpoints = [], media = [], ts = "" } = {}) {
+  const isoTs = ts || new Date().toISOString();
+  const wrap = document.createElement("div");
+  wrap.className = "agent-turn-user";
+  wrap._turnPayload = {
+    text: String(text || ""),
+    pinned: Array.isArray(pinned) ? [...pinned] : [],
+    endpoints: Array.isArray(endpoints) ? [...endpoints] : [],
+    media: Array.isArray(media) ? [...media] : [],
+    ts: isoTs,
+  };
+
+  const bubble = document.createElement("div");
+  bubble.className = "agent-msg-user";
+  bubble.title = "双击可回退并重新编辑";
+  const pins = wrap._turnPayload.pinned;
+  const eps = wrap._turnPayload.endpoints;
+  const mediaParts = renderAgentUserMediaHtml(wrap._turnPayload.media);
+  if (pins.length || eps.length || mediaParts.videoPinsHtml || mediaParts.thumbsHtml) {
+    const winPinsHtml = pins.map((pid) => {
+      const p = state.profiles.find((x) => x.id === pid);
+      return `<span class="agent-user-pin">@ ${esc(p ? `#${profileSeq(pid)} ${p.name}` : pid)}</span>`;
+    }).join("");
+    const epPinsHtml = eps.map((ep) =>
+      `<span class="agent-user-pin is-endpoint">⚡ ${esc(ep.title || ep.endpoint || `${ep.platform}/${ep.action}`)}</span>`
+    ).join("");
+    const allPins = `${winPinsHtml}${epPinsHtml}${mediaParts.videoPinsHtml}`;
+    bubble.innerHTML = `${allPins ? `<div class="agent-user-pins">${allPins}</div>` : ""}${mediaParts.thumbsHtml}<div class="agent-msg-user-text">${esc(wrap._turnPayload.text)}</div>`;
+  } else {
+    const txtDiv = document.createElement("div");
+    txtDiv.className = "agent-msg-user-text";
+    txtDiv.textContent = wrap._turnPayload.text;
+    bubble.appendChild(txtDiv);
+  }
+
+  const timeStr = formatAgentTurnTime(isoTs);
+  const fullTimeTitle = (() => {
+    const d = new Date(isoTs);
+    return Number.isFinite(d.getTime()) ? d.toLocaleString() : "";
+  })();
+  const meta = document.createElement("div");
+  meta.className = "agent-user-meta";
+  meta.innerHTML = `
+    ${timeStr ? `<time class="agent-turn-time" datetime="${esc(isoTs)}" data-ts="${esc(isoTs)}" title="${esc(fullTimeTitle)}">${esc(timeStr)}</time>` : ""}
+    <button type="button" class="agent-turn-act" data-user-act="copy" title="复制消息" aria-label="复制消息"><svg class="i" aria-hidden="true"><use href="#i-copy"></use></svg></button>
+    <button type="button" class="agent-turn-act" data-user-act="rewind" title="回退并重新编辑此条指令" aria-label="回退并重新编辑"><svg class="i" aria-hidden="true"><use href="#i-undo"></use></svg></button>`;
+
+  wrap.append(bubble, meta);
+  return wrap;
+}
+
+function _shortAgentModelTag(rawModel) {
+  const s = String(rawModel || "").trim();
+  if (!s) return "";
+  const bare = s.includes("::") ? s.split("::").slice(1).join("::") : s;
+  for (const prov of agentState.providers || []) {
+    const hit = (prov.models || []).find((m) => m.id === bare);
+    if (hit?.label) return hit.label;
+  }
+  return bare;
+}
+
+function extractAgentBotCopyText(botContainer) {
+  if (!botContainer) return "";
+  if (typeof botContainer._rawMarkdown === "string" && botContainer._rawMarkdown.trim()) {
+    return botContainer._rawMarkdown.trim();
+  }
+  const chunks = [...botContainer.querySelectorAll(".agent-bot-text")]
+    .map((el) => (el.innerText || el.textContent || "").trim())
+    .filter(Boolean);
+  if (chunks.length) return chunks.join("\n\n");
+  const steps = [...botContainer.querySelectorAll(".agent-step-body")]
+    .map((el) => (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  return steps.join("\n");
+}
+
+function attachAgentBotMeta(botContainer, { durationMs = 0, model = "", ts = "" } = {}) {
+  if (!botContainer) return;
+  const hasCopyable = Boolean(
+    botContainer.querySelector(".agent-bot-text") ||
+    botContainer.querySelector(".agent-step") ||
+    botContainer.querySelector(".agent-card, .agent-batch-card, .agent-memory-card")
+  );
+  if (!hasCopyable) return;
+  botContainer.querySelector(":scope > .agent-bot-meta")?.remove();
+
+  const statParts = [];
+  if (Number(durationMs) >= 150) {
+    statParts.push(`${(Number(durationMs) / 1000).toFixed(1)}s`);
+  }
+  const modelTag = _shortAgentModelTag(model);
+  if (modelTag) statParts.push(modelTag);
+
+  const timeStr = ts ? formatAgentTurnTime(ts) : "";
+  const meta = document.createElement("div");
+  meta.className = "agent-bot-meta";
+  meta.innerHTML = `
+    <button type="button" class="agent-turn-act has-label" data-bot-act="copy" title="复制回复内容" aria-label="复制回复内容"><svg class="i" aria-hidden="true"><use href="#i-copy"></use></svg><span>复制</span></button>
+    <button type="button" class="agent-turn-act has-label" data-bot-act="regen" title="重新生成本轮回复" aria-label="重新生成"><svg class="i" aria-hidden="true"><use href="#i-refresh"></use></svg><span>重新生成</span></button>
+    ${statParts.length ? `<span class="agent-bot-stat">${esc(statParts.join(" · "))}</span>` : ""}
+    ${!durationMs && timeStr ? `<time class="agent-turn-time is-bot" datetime="${esc(ts)}" data-ts="${esc(ts)}">${esc(timeStr)}</time>` : ""}`;
+  botContainer.appendChild(meta);
+}
+
 function scrollAgentBottom() {
   const box = $("agentChatScroll");
   box.scrollTop = box.scrollHeight;
@@ -230,16 +385,42 @@ $("agentStopBtn").onclick = stopAgentStream;
 $("agentVoiceBtn").onclick = toggleVoiceDictation;
 
 /* ---------------- Streaming-Safe GFM Markdown Renderer & Clean Cards ---------------- */
+function findProfileBySeq(seqNum) {
+  const target = Number(seqNum);
+  if (!Number.isInteger(target) || target <= 0) return null;
+  for (const p of state.profiles || []) {
+    if (p && Number(profileSeq(p.id)) === target) return p;
+  }
+  return null;
+}
+
+function renderAgentWinChipHtml(seqNum, suffixText = "") {
+  const prof = findProfileBySeq(seqNum);
+  if (!prof) return "";
+  const running = prof.status === "running";
+  const tip = running
+    ? `点击聚焦窗口 #${seqNum} ${prof.name}（按住 Alt 引用到对话）`
+    : `点击直接打开窗口 #${seqNum} ${prof.name}（按住 Alt 引用到对话）`;
+  const extra = suffixText ? ` ${esc(suffixText)}` : "";
+  return `<button type="button" class="ag-win-chip${running ? " is-running" : ""}" data-ag-win-id="${esc(prof.id)}" data-ag-win-seq="${seqNum}" title="${esc(tip)}"><span class="ag-win-dot" aria-hidden="true"></span><span>#${seqNum}${extra}</span></button>`;
+}
+
 function renderAgentInlineMd(rawLine) {
   const codes = [];
   const withPlaceholders = String(rawLine ?? "").replace(/`([^`\n]+)`/g, (_, codeTxt) => {
     const idx = codes.length;
-    codes.push(`<code>${esc(codeTxt)}</code>`);
+    const winMatch = String(codeTxt).trim().match(/^#(\d{1,4})(?:\s+([^\n]{1,36}))?$/);
+    const chipHtml = winMatch ? renderAgentWinChipHtml(Number(winMatch[1]), winMatch[2] || "") : "";
+    codes.push(chipHtml || `<code>${esc(codeTxt)}</code>`);
     return `\x00CODE${idx}\x00`;
   });
   let html = esc(withPlaceholders);
   html = html.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
   html = html.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?:;，。！？：；]|$)/g, "$1<em>$2</em>");
+  html = html.replace(/(^|[\s(（：:、，,])#(\d{1,4})(?=\s+[\u4e00-\u9fffA-Za-z0-9]|[\s).,!?:;，。！？：；、）]|$)/g, (full, pre, numStr) => {
+    const chip = renderAgentWinChipHtml(Number(numStr));
+    return chip ? `${pre}${chip}` : full;
+  });
   html = html.replace(/\x00CODE(\d+)\x00/g, (_, idx) => codes[Number(idx)] || "");
   return html;
 }
@@ -250,9 +431,12 @@ function renderAgentMarkdown(rawText) {
 
   // Extract fenced code blocks (including unclosed trailing block during streaming)
   const blocks = [];
-  const tokenized = src.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)(?:```|$)/g, (_, _lang, body) => {
+  const tokenized = src.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)(?:```|$)/g, (_, lang, body) => {
     const idx = blocks.length;
-    blocks.push(`<pre class="ag-pre"><code>${esc(body.replace(/\n$/, ""))}</code></pre>`);
+    const langTag = String(lang || "").trim();
+    blocks.push(
+      `<div class="ag-code-block"><div class="ag-code-bar"><span class="ag-code-lang">${esc(langTag || "code")}</span><button type="button" class="ag-code-copy" data-ag-copy-code="1" title="复制代码"><svg class="i" aria-hidden="true"><use href="#i-copy"></use></svg><span>复制</span></button></div><pre class="ag-pre"><code>${esc(body.replace(/\n$/, ""))}</code></pre></div>`
+    );
     return `\n\x00BLOCK${idx}\x00\n`;
   });
 

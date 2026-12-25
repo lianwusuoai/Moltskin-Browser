@@ -15,6 +15,21 @@ const AGENT_INPUT_MODE_ICONS = {
   fast: "#i-bolt",
   human: "#i-finger",
 };
+const AGENT_INPUT_MODE_LABELS = {
+  auto: "智能",
+  fast: "极速",
+  human: "拟人",
+};
+const AGENT_EXEC_MODE_ICONS = {
+  confirm_account: "#i-shield",
+  confirm_publish: "#i-clock",
+  auto: "#i-bolt",
+};
+const AGENT_EXEC_MODE_LABELS = {
+  confirm_account: "审批",
+  confirm_publish: "自动",
+  auto: "Solo",
+};
 
 const AGENT_PLATFORMS = {
   x: ["x", "#09090b"],
@@ -163,7 +178,6 @@ const agentState = {
   presets: FALLBACK_AGENT_PRESETS.map((p) => ({ ...p })),
   editingProviderId: "",
   editorExpanded: false,
-  _cfgHydrated: false,
   presetCategory: "all",
   streaming: false,
   abortCtrl: null,
@@ -223,187 +237,21 @@ function renderComposerModelSelect() {
   if ([...sel.options].some((o) => o.value === targetVal)) {
     sel.value = targetVal;
   }
-  sel.title = sel.options[sel.selectedIndex]?.text || "";
-}
-
-function _providerHostLabel(rawUrl) {
-  const u = String(rawUrl || "").trim();
-  if (!u) return "待填接口地址";
-  try {
-    const parsed = new URL(u);
-    return parsed.host + (parsed.pathname && parsed.pathname !== "/" && parsed.pathname !== "/v1" ? parsed.pathname.replace(/\/+$/, "") : "");
-  } catch (_) {
-    return u.replace(/^https?:\/\//i, "").slice(0, 36);
+  const fullLabel = sel.options[sel.selectedIndex]?.text || agentState.modelLabel || agentState.model || "DeepSeek Flash";
+  sel.title = fullLabel;
+  const activeProv = findAgentProvider(agentState.provider);
+  if ($("agentModelBtnLabel")) {
+    $("agentModelBtnLabel").textContent = fullLabel.replace(/\s*[（(](?:视觉|推理|示例)[)）]\s*$/u, "");
   }
-}
-
-function getVisibleSwitcherProviders() {
-  const list = getAgentProviders();
-  return list.filter((p) => (
-    Boolean(p.has_api_key)
-    || Boolean(p.deletable)
-    || Boolean(p.custom_base_url)
-    || Boolean(p.is_local)
-    || p.id === agentState.provider
-    || (agentState.editorExpanded && p.id === agentState.editingProviderId)
-  ));
-}
-
-function setProviderEditorExpanded(expanded, targetProviderId = "") {
-  agentState.editorExpanded = Boolean(expanded);
-  if (targetProviderId) {
-    agentState.editingProviderId = targetProviderId;
-    syncProviderFormScope("settings", targetProviderId);
+  if ($("agentModelBtn")) {
+    $("agentModelBtn").title = `${activeProv.name} · ${fullLabel}`;
   }
-  const body = $("sProviderEditorBody");
-  const btn = $("sToggleEditorBtn");
-  if (body) body.hidden = !agentState.editorExpanded;
-  if (btn) {
-    btn.setAttribute("aria-expanded", agentState.editorExpanded ? "true" : "false");
-    btn.textContent = agentState.editorExpanded ? "收起编辑" : "展开参数编辑";
+  if ($("agentModelBtnLogo")) {
+    const probeProv = { ...activeProv, selected_model: agentState.model };
+    $("agentModelBtnLogo").innerHTML = window.ProviderHub?.miniLogoHtml
+      ? window.ProviderHub.miniLogoHtml(probeProv, 14)
+      : `<svg class="i" aria-hidden="true"><use href="#i-brain"></use></svg>`;
   }
-  renderProviderSwitcherUI();
-}
-
-function renderPresetCatalogUI() {
-  const grid = $("sPresetGrid");
-  if (!grid) return;
-  const presets = Array.isArray(agentState.presets) && agentState.presets.length
-    ? agentState.presets
-    : FALLBACK_AGENT_PRESETS;
-  const cat = agentState.presetCategory || "all";
-  document.querySelectorAll("#sPresetCatTabs [data-preset-cat]").forEach((tab) => {
-    tab.classList.toggle("active", tab.dataset.presetCat === cat);
-  });
-  const filtered = cat === "all" ? presets : presets.filter((p) => p.category === cat);
-  const byId = new Map(getAgentProviders().map((p) => [p.id, p]));
-  const tilesHtml = filtered.map((pr) => {
-    const builtin = pr.builtin_id ? byId.get(pr.builtin_id) : null;
-    const protoCls = pr.protocol === "anthropic" ? "proto-anthropic" : (pr.category === "local" ? "cat-local" : "");
-    const protoTag = pr.protocol === "anthropic" ? "Anthropic" : (pr.category === "local" ? "Local" : "OpenAI");
-    const protoTagCls = pr.protocol === "anthropic" ? "anthropic" : (pr.category === "local" ? "local" : "");
-    const extraHint = builtin?.has_api_key ? " · 点击再添新线路" : "";
-    return `<button type="button" class="ai-preset-tile" data-preset-id="${esc(pr.id)}">
-      <span class="ai-pcard-avatar ${protoCls}">${esc(pr.badge || "AI")}</span>
-      <span class="ai-preset-tile-body">
-        <span class="ai-preset-tile-top">
-          <span class="ai-preset-tile-name">${esc(pr.name)}</span>
-          <span class="ai-proto-tag ${protoTagCls}">${esc(protoTag)}</span>
-        </span>
-        <span class="ai-preset-tile-desc">${esc((pr.desc || pr.default_base_url || "") + extraHint)}</span>
-      </span>
-    </button>`;
-  }).join("");
-  const blankHtml = `<button type="button" class="ai-preset-tile is-blank" data-preset-id="__blank__">
-    <span class="ai-pcard-avatar">+</span>
-    <span class="ai-preset-tile-body">
-      <span class="ai-preset-tile-top"><span class="ai-preset-tile-name">空白自定义接口</span></span>
-      <span class="ai-preset-tile-desc">手动填写任意 OpenAI / Anthropic 兼容网关</span>
-    </span>
-  </button>`;
-  grid.innerHTML = tilesHtml + blankHtml;
-}
-
-function renderProviderSwitcherUI() {
-  const wrap = $("sProviderCardsList");
-  if (!wrap) return;
-  const all = getAgentProviders();
-  const configuredCount = all.filter((p) => p.has_api_key || p.is_local).length;
-  if ($("sProviderCountBadge")) {
-    $("sProviderCountBadge").textContent = configuredCount > 0
-      ? `已配 ${configuredCount} 条线路`
-      : "尚未配置密钥";
-  }
-
-  const editorBody = $("sProviderEditorBody");
-  const toggleBtn = $("sToggleEditorBtn");
-  const isExpanded = Boolean(agentState.editorExpanded);
-  if (editorBody) editorBody.hidden = !isExpanded;
-  if (toggleBtn) {
-    toggleBtn.setAttribute("aria-expanded", isExpanded ? "true" : "false");
-    toggleBtn.textContent = isExpanded ? "收起编辑" : "展开参数编辑";
-  }
-
-  const editingId = agentState.editingProviderId || $("sAgentProvider")?.value || agentState.provider;
-  const editingProv = findAgentProvider(editingId);
-  if ($("sEditorTargetPill") && editingProv) {
-    $("sEditorTargetPill").textContent = editingProv.name;
-  }
-  if ($("sSaveOnlyProviderBtn")) {
-    $("sSaveOnlyProviderBtn").hidden = editingId === agentState.provider;
-  }
-  const saveLabelEl = $("sSaveDeepseekBtn")?.querySelector("span");
-  if (saveLabelEl) {
-    saveLabelEl.textContent = editingId !== agentState.provider ? "保存并启用" : "保存 AI 配置";
-  }
-
-  const visible = getVisibleSwitcherProviders();
-  wrap.innerHTML = visible.map((p) => {
-    const isActive = p.id === agentState.provider;
-    const isEditing = Boolean(agentState.editorExpanded && p.id === editingId);
-    const isAnthropic = p.protocol === "anthropic";
-    const isLocal = Boolean(p.is_local) || p.category === "local";
-    const avatarCls = isAnthropic ? "proto-anthropic" : (isLocal ? "cat-local" : "");
-    const protoLabel = isAnthropic ? "Anthropic" : (isLocal ? "本地 OpenAI" : "OpenAI");
-    const protoCls = isAnthropic ? "anthropic" : (isLocal ? "local" : "");
-    const badgeTxt = p.badge || (p.name || "AI").slice(0, 2).toUpperCase();
-    const curModel = isActive ? (agentState.model || p.selected_model) : (p.selected_model || p.models?.[0]?.id || "");
-    const modelList = Array.isArray(p.models) ? [...p.models] : [];
-    if (curModel && !modelList.some((m) => m.id === curModel)) {
-      modelList.unshift({ id: curModel, label: curModel });
-    }
-    const modelOpts = modelList.map((m) => (
-      `<option value="${esc(m.id)}"${m.id === curModel ? " selected" : ""}>${esc(m.label || m.id)}</option>`
-    )).join("");
-    const hostTxt = _providerHostLabel(p.base_url || p.default_base_url);
-    const showLocalKeyless = isLocal && (!p.has_api_key || p.masked_key === "••••");
-    const keyHtml = showLocalKeyless
-      ? `<span class="ai-pcard-key local-tag">本地免密</span>`
-      : (p.has_api_key
-        ? `<span class="ai-pcard-key">${esc(p.masked_key)}</span>`
-        : `<span class="ai-pcard-key missing">待填密钥</span>`);
-
-    let latHtml = "";
-    if (p.last_test_ok === true && typeof p.last_latency_ms === "number") {
-      const slow = p.last_latency_ms >= 1200;
-      latHtml = `<span class="ai-lat-pill ${slow ? "slow" : "ok"}" title="最近连通测速延迟">${p.last_latency_ms} ms</span>`;
-    } else if (p.last_test_ok === false) {
-      latHtml = `<span class="ai-lat-pill err" title="${esc(p.last_test_error || "最近一次连通测试失败")}">测速异常</span>`;
-    }
-
-    const canRemove = Boolean(p.deletable || p.has_api_key || p.custom_base_url);
-    const removeTitle = p.deletable ? "删除此线路" : "清空此内置厂商的已存密钥";
-    const removeText = p.deletable ? "删除" : "清空";
-
-    return `<div class="ai-pcard${isActive ? " is-active" : ""}${isEditing ? " is-editing" : ""}" data-pcard-id="${esc(p.id)}">
-      <div class="ai-pcard-top">
-        <div class="ai-pcard-main">
-          <span class="ai-pcard-avatar ${avatarCls}">${esc(badgeTxt)}</span>
-          <div class="ai-pcard-row1">
-            <span class="ai-pcard-name" title="${esc(p.name)}">${esc(p.name)}</span>
-            <span class="ai-proto-tag ${protoCls}">${esc(protoLabel)}</span>
-            ${isActive ? `<span class="ai-active-badge">当前使用</span>` : ""}
-            ${!isActive && isEditing ? `<span class="ai-editing-badge">编辑中</span>` : ""}
-          </div>
-        </div>
-        <div class="ai-pcard-actions">
-          ${latHtml}
-          ${isActive ? "" : `<button type="button" class="ai-pcard-btn enable" data-pcard-act="activate" data-pid="${esc(p.id)}" title="一键切换为当前 AI 中控默认线路">启用</button>`}
-          <button type="button" class="ai-pcard-btn" data-pcard-act="test" data-pid="${esc(p.id)}" title="测试该线路连通性与响应延迟">测速</button>
-          <button type="button" class="ai-pcard-btn" data-pcard-act="edit" data-pid="${esc(p.id)}" title="展开编辑 Base URL、模型与密钥">编辑</button>
-          <button type="button" class="ai-pcard-btn" data-pcard-act="dup" data-pid="${esc(p.id)}" title="复制一份同配置备用线路（方便绑定不同模型或备用 Key）">复制</button>
-          ${canRemove ? `<button type="button" class="ai-pcard-btn danger" data-pcard-act="remove" data-pid="${esc(p.id)}" title="${esc(removeTitle)}">${removeText}</button>` : ""}
-        </div>
-      </div>
-      <div class="ai-pcard-row2">
-        <select class="ai-pcard-model-sel" data-pcard-model="${esc(p.id)}" aria-label="切换该线路默认模型" title="直接切换该线路使用的模型">${modelOpts}</select>
-        <span class="ai-pcard-sep">·</span>
-        <span class="ai-pcard-host" title="${esc(p.base_url || p.default_base_url || "")}">${esc(hostTxt)}</span>
-        <span class="ai-pcard-sep">·</span>
-        ${keyHtml}
-      </div>
-    </div>`;
-  }).join("");
 }
 
 function syncProviderFormScope(scope, providerId, preferredModel = "") {
@@ -450,15 +298,14 @@ function syncProviderFormScope(scope, providerId, preferredModel = "") {
     const protoWrap = $("sAgentCustomProtoWrap");
     const protoSel = $("sAgentCustomProtocol");
     const delBtn = $("sDeleteCustomProviderBtn");
+    // Custom gateways with no fetched/curated list only need the free-form Model ID box (no duplicate dropdown).
+    const modelField = $("sAgentModelField");
+    if (modelField) modelField.hidden = isCustomProv && !hasFetched && !hasCuratedPreset;
     if (nameWrap) nameWrap.hidden = !isCustomProv;
     if (nameInput && isCustomProv) nameInput.value = prov.name || "";
     if (protoWrap) protoWrap.hidden = !isCustomProv;
     if (protoSel && isCustomProv) protoSel.value = prov.protocol === "anthropic" ? "anthropic" : "openai";
-    if (delBtn) {
-      delBtn.hidden = !prov.deletable;
-      delBtn.dataset.armed = "0";
-      delBtn.textContent = "删除此接口";
-    }
+    if (delBtn) delBtn.hidden = true;
   }
   if (baseInput) {
     baseInput.placeholder = prov.base_url_placeholder || prov.default_base_url || "https://api.openai.com/v1";
@@ -482,8 +329,8 @@ function syncProviderFormScope(scope, providerId, preferredModel = "") {
     $("sAgentKeyBadge").className = "agent-pill " + ((activeProv.has_api_key || activeProv.is_local) ? "ok" : "warn");
   }
   if (isSettings) {
-    renderProviderSwitcherUI();
-    renderPresetCatalogUI();
+    window.ProviderHub?.clearDirty?.();
+    window.ProviderHub?.render?.();
   }
 }
 
@@ -495,7 +342,6 @@ function applyAgentConfigPayload(cfg) {
   if (Array.isArray(cfg.presets) && cfg.presets.length) {
     agentState.presets = cfg.presets;
   }
-  const prevActive = agentState.provider;
   agentState.provider = cfg.provider || "deepseek";
   agentState.providerName = cfg.provider_name || findAgentProvider(agentState.provider).name;
   agentState.baseUrl = cfg.base_url || findAgentProvider(agentState.provider).base_url || "";
@@ -507,37 +353,21 @@ function applyAgentConfigPayload(cfg) {
   agentState.mode = cfg.mode || "confirm_account";
   agentState.inputMode = cfg.input_mode || "auto";
 
-  const hasConfigured = agentState.providers.some((p) => p.has_api_key || p.is_local);
-  if (!agentState._cfgHydrated) {
-    agentState._cfgHydrated = true;
-    agentState.editorExpanded = !hasConfigured;
-  }
-  const targetEditId = (
-    agentState.editingProviderId
-    && agentState.providers.some((p) => p.id === agentState.editingProviderId)
-    && agentState.provider === prevActive
-  )
+  const editingStillExists = Boolean(agentState.editingProviderId)
+    && agentState.providers.some((p) => p.id === agentState.editingProviderId);
+  if (!editingStillExists) agentState.editorExpanded = false;
+  const targetEditId = agentState.editorExpanded && editingStillExists
     ? agentState.editingProviderId
     : agentState.provider;
   syncProviderFormScope("quick", agentState.provider, agentState.model);
-  syncProviderFormScope("settings", targetEditId, targetEditId === agentState.provider ? agentState.model : "");
+  // Never wipe what the user is typing in the inline editor just because a background refresh landed.
+  if (agentState.editorExpanded && editingStillExists && window.ProviderHub?.isDirty?.()) {
+    window.ProviderHub.render();
+  } else {
+    syncProviderFormScope("settings", targetEditId, targetEditId === agentState.provider ? agentState.model : "");
+  }
   syncAgentModeUI();
 }
-
-window.openAiProviderEditor = function openAiProviderEditor(providerId = "", opts = {}) {
-  const pid = providerId || agentState.provider;
-  if (opts.openPresets && $("sPresetDrawer")) {
-    $("sPresetDrawer").hidden = false;
-    renderPresetCatalogUI();
-  }
-  setProviderEditorExpanded(true, pid);
-  setTimeout(() => {
-    const prov = findAgentProvider(pid);
-    const targetInput = (!prov.base_url && !prov.default_base_url) ? $("sAgentBaseUrl") : $("sDeepseekKey");
-    targetInput?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
-    targetInput?.focus?.();
-  }, 60);
-};
 
 const _WELCOME_LINES = [
   { match: (h) => h >= 5 && h < 9, text: "晨光初起，窗已推开" },
@@ -577,11 +407,22 @@ function renderAgentWelcomeState(advance = false) {
 }
 
 function syncAgentModeUI() {
+  const execMode = ["confirm_account", "confirm_publish", "auto"].includes(agentState.mode) ? agentState.mode : "confirm_account";
   if ($("agentModeSelect")) {
-    $("agentModeSelect").value = agentState.mode;
+    $("agentModeSelect").value = execMode;
   }
   if ($("agentModeWrap")) {
-    $("agentModeWrap").title = AGENT_MODE_HINTS[agentState.mode] || "安全执行模式";
+    $("agentModeWrap").title = AGENT_MODE_HINTS[execMode] || "安全执行模式";
+  }
+  if ($("agentModeBtn")) {
+    $("agentModeBtn").dataset.execMode = execMode;
+    $("agentModeBtn").title = AGENT_MODE_HINTS[execMode] || "安全执行模式";
+  }
+  if ($("agentExecModeIcon")) {
+    $("agentExecModeIcon").setAttribute("href", AGENT_EXEC_MODE_ICONS[execMode] || "#i-shield");
+  }
+  if ($("agentExecModeLabel")) {
+    $("agentExecModeLabel").textContent = AGENT_EXEC_MODE_LABELS[execMode] || "审批模式";
   }
   const inMode = ["auto", "fast", "human"].includes(agentState.inputMode) ? agentState.inputMode : "auto";
   if ($("agentInputModeSelect")) {
@@ -591,8 +432,15 @@ function syncAgentModeUI() {
     $("agentInputModeWrap").dataset.inputMode = inMode;
     $("agentInputModeWrap").title = AGENT_INPUT_MODE_HINTS[inMode] || "操控模式";
   }
+  if ($("agentInputModeBtn")) {
+    $("agentInputModeBtn").dataset.inputMode = inMode;
+    $("agentInputModeBtn").title = AGENT_INPUT_MODE_HINTS[inMode] || "操控模式";
+  }
   if ($("agentInputModeIcon")) {
     $("agentInputModeIcon").setAttribute("href", AGENT_INPUT_MODE_ICONS[inMode] || "#i-sliders");
+  }
+  if ($("agentInputModeLabel")) {
+    $("agentInputModeLabel").textContent = AGENT_INPUT_MODE_LABELS[inMode] || "智能操控";
   }
   if ($("agentModeHint")) $("agentModeHint").textContent = AGENT_MODE_HINTS[agentState.mode] || "";
   if ($("sAgentDefaultMode")) {

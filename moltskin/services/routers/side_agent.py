@@ -37,6 +37,36 @@ def create_side_agent_custom_provider(payload: dict[str, Any] | None = None):
         raise HTTPException(422, detail={"code": "INVALID_CUSTOM_PROVIDER", "message": str(exc)}) from exc
 
 
+@router.post("/api/v1/agent/providers/parse-paste")
+def parse_side_agent_provider_paste(payload: dict[str, Any] | None = None):
+    info = side_agent.parse_provider_paste(str((payload or {}).get("text") or ""))
+    info.pop("api_key", None)
+    return {"data": info}
+
+
+@router.post("/api/v1/agent/providers/quick-import")
+def quick_import_side_agent_provider(payload: dict[str, Any] | None = None):
+    body = payload or {}
+    raw_act = body.get("activate")
+    try:
+        return {
+            "data": side_agent.quick_import_provider(
+                str(body.get("text") or ""),
+                activate=None if raw_act is None else bool(raw_act),
+                fetch_models=bool(body.get("fetch_models", True)),
+            )
+        }
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "QUICK_IMPORT_FAILED", "message": str(exc)}) from exc
+
+
+@router.post("/api/v1/agent/providers/speedtest")
+def speedtest_side_agent_providers(payload: dict[str, Any] | None = None):
+    raw_ids = (payload or {}).get("provider_ids")
+    ids = [str(x) for x in raw_ids if x] if isinstance(raw_ids, list) else None
+    return {"data": side_agent.speedtest_providers(ids)}
+
+
 @router.delete("/api/v1/agent/providers/{provider_id}")
 def delete_side_agent_custom_provider(provider_id: str):
     try:
@@ -122,6 +152,18 @@ def reset_side_agent_session(payload: dict[str, Any] | None = None):
 def stop_side_agent_session(payload: dict[str, Any]):
     sid = str(payload.get("session_id") or "")
     return {"data": side_agent.orchestrator.stop_session(sid)}
+
+
+@router.post("/api/v1/agent/rewind")
+def rewind_side_agent_session(payload: dict[str, Any]):
+    sid = str(payload.get("session_id") or "").strip()
+    try:
+        turn_idx = int(payload.get("turn_index", 0))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, detail={"code": "INVALID_TURN_INDEX", "message": "无效的对话轮次索引"}) from exc
+    if not sid:
+        return {"data": {"session_id": "", "turn_index": max(0, turn_idx), "dropped_turns": 0, "remaining_turns": 0}}
+    return {"data": side_agent.orchestrator.rewind_session(sid, max(0, turn_idx))}
 
 
 @router.post("/api/v1/agent/takeover")

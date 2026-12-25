@@ -166,12 +166,12 @@ I18N_LANGS = frozenset({
     "de", "es", "fr", "it", "pl", "tr", "id", "fa", "ar",
 })
 STYLE_FILES = frozenset({
-    "tokens", "layout", "modals", "agent", "rtl",
+    "tokens", "layout", "modals", "agent", "settings", "rtl",
 })
 JS_FILES = frozenset({
     "core", "profiles", "profiles-list", "profiles-actions", "profiles-batch",
     "table-import", "proxies", "settings", "team-sync",
-    "social-suite", "agent-state", "agent-monitor", "agent-history", "agent-cards", "agent",
+    "social-suite", "agent-state", "agent-monitor", "agent-history", "agent-provider-hub", "agent-cards", "agent",
     "live-view", "workspaces",
     "i18n-patterns", "appearance-usage",
 })
@@ -317,6 +317,26 @@ def agent_icon_png(name: str):
     return FileResponse(path, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
 
+AI_PROVIDER_LOGOS = frozenset({
+    "deepseek", "openai", "claude", "gemini", "qwen", "doubao", "kimi", "zhipu", "grok",
+    "openrouter", "siliconcloud", "aihubmix", "ai302", "newapi", "ollama", "lmstudio", "vllm", "windsurf", "openclaw",
+})
+
+
+@router.get("/assets/ai-providers/{name}.svg")
+def ai_provider_logo_svg(name: str):
+    if name not in AI_PROVIDER_LOGOS:
+        raise HTTPException(404)
+    path = config.WEB_DIR / "assets" / "ai-providers" / f"{name}.svg"
+    if not path.is_file():
+        raise HTTPException(404)
+    return FileResponse(
+        path,
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "public, max-age=86400", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"},
+    )
+
+
 @router.get("/assets/brands/{name}.png")
 def brand_icon_png(name: str):
     if name not in ("doubao",):
@@ -325,6 +345,17 @@ def brand_icon_png(name: str):
     if not path.is_file():
         raise HTTPException(404)
     return FileResponse(path, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@router.get("/assets/wechat-group-qr.png")
+def wechat_group_qr_png():
+    web_copy = config.WEB_DIR / "assets" / "wechat-group-qr.png"
+    docs_copy = config.WEB_DIR.parent / "docs" / "wechat-group-qr.png"
+    candidates = [p for p in (docs_copy, web_copy) if p.is_file()]
+    if not candidates:
+        raise HTTPException(404)
+    chosen = max(candidates, key=lambda p: p.stat().st_mtime_ns)
+    return FileResponse(chosen, media_type="image/png", headers={"Cache-Control": "no-cache"})
 
 
 _SAFE_FONT_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")

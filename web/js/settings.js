@@ -444,7 +444,7 @@ function renderKernelsList(data) {
     return `
       <div class="km-row">
         <div class="km-main">
-          <span class="km-dot ${dotClass}" aria-hidden="true"></span>
+          <span class="km-logo" aria-hidden="true"><img src="/browser-icon.svg" alt="" width="22" height="22"><span class="km-dot ${dotClass}"></span></span>
           <div class="km-info">
             <div class="km-title">
               <span class="km-ver mono">Chromium ${esc(k.version)}</span>
@@ -507,6 +507,20 @@ if ($("refreshKernelsBtn")) {
   $("refreshKernelsBtn").addEventListener("click", () => loadKernels(false));
 }
 
+const AGENT_LOGO_SRC = {
+  claude: "/assets/agents/claude.png",
+  codex: "/assets/agents/codex.png",
+  antigravity: "/assets/agents/antigravity.png",
+  cursor: "/assets/agents/cursor.png",
+  windsurf: "/assets/ai-providers/windsurf.svg",
+  openclaw: "/assets/ai-providers/openclaw.svg",
+};
+function agentLogoImg(a) {
+  const src = AGENT_LOGO_SRC[a?.id];
+  if (src) return `<img src="${src}" alt="" width="22" height="22" loading="lazy" class="${a.id === "windsurf" ? "is-mono" : ""}">`;
+  return `<span class="km-logo-txt">${esc(String(a?.name || "?").slice(0, 1).toUpperCase())}</span>`;
+}
+
 function renderAgentSkillsList(data) {
   const box = $("agentSkillsList");
   if (!box) return;
@@ -540,7 +554,7 @@ function renderAgentSkillsList(data) {
     return `
       <div class="km-row">
         <div class="km-main">
-          <span class="km-dot ${dotClass}" aria-hidden="true"></span>
+          <span class="km-logo" aria-hidden="true">${agentLogoImg(a)}<span class="km-dot ${dotClass}"></span></span>
           <div class="km-info">
             <div class="km-title">
               <span class="km-ver">${esc(a.name)}</span>
@@ -806,10 +820,12 @@ function renderEngine(engine) {
     <div class="engine-row"><strong>宿主</strong><small>${esc(shortHost)}</small></div>`;
   const installedHtml = (chromium?.installed_versions || []).map((b) => esc(b.version)).join("<br>") || "—";
   $("enginePanel").innerHTML = `
-    <div class="field"><label>Moltskin Chromium 默认版本</label><div class="mono">${esc(version)}</div>
-      ${!chromium?.available && chromium?.message ? `<div class="hint">${esc(chromium.message)}</div>` : ""}</div>
-    <div class="field"><label>本机运行环境</label><div class="mono">${esc(hostText)}</div></div>
-    <div class="field"><label>已安装的 Chromium 内核</label><div class="mono">${installedHtml}</div></div>`;
+    <div class="st-stat-grid">
+      <div class="st-stat"><span class="st-stat-label">Moltskin Chromium 默认版本</span><span class="st-stat-val mono">${esc(version)}</span>
+        ${!chromium?.available && chromium?.message ? `<span class="hint">${esc(chromium.message)}</span>` : ""}</div>
+      <div class="st-stat"><span class="st-stat-label">本机运行环境</span><span class="st-stat-val mono">${esc(hostText)}</span></div>
+      <div class="st-stat"><span class="st-stat-label">已安装的 Chromium 内核</span><span class="st-stat-val mono">${installedHtml}</span></div>
+    </div>`;
 }
 
 function hydrateProfileDefaultsForm(pd, engine) {
@@ -1617,12 +1633,57 @@ if ($("extStoreBar")) {
 /* ---------------- BitBrowser Local API 兼容模式 ---------------- */
 /* ---------------- 设置分类标签页 ---------------- */
 const SETTINGS_TABS = ["general", "defaults", "network", "kernel", "ai", "team", "data", "usage"];
+let _activeSettingsCat = "general";
+
+function _ensureSettingsPanelMeta(panel) {
+  if (!panel || panel.nodeType !== 1) return "general";
+  if (!panel.dataset.stCat) {
+    const headText = panel.querySelector(".panel-head")?.textContent || "";
+    const probe = `${panel.id || ""} ${headText}`;
+    let inferred = "";
+    if (/ai|agent|skill|mcp|llm|model/i.test(probe)) inferred = "ai";
+    else if (/proxy|network|dns|webrtc|port|compat/i.test(probe)) inferred = "network";
+    else if (/kernel|chromium|engine/i.test(probe)) inferred = "kernel";
+    else if (/team|sync|member/i.test(probe)) inferred = "team";
+    else if (/backup|export|import|data/i.test(probe)) inferred = "data";
+    else if (/usage|token|quota/i.test(probe)) inferred = "usage";
+    else inferred = panel.previousElementSibling?.dataset?.stCat || "general";
+    panel.dataset.stCat = SETTINGS_TABS.includes(inferred) ? inferred : "general";
+  }
+  const head = panel.querySelector(":scope > .panel-head");
+  const firstSpan = head?.querySelector(":scope > span:first-child:not(.st-head-title):not(.st-panel-sub)");
+  if (firstSpan && !head.querySelector(".st-head-title")) {
+    const isAi = panel.dataset.stCat === "ai";
+    const wrap = document.createElement("span");
+    wrap.className = "st-head-title";
+    const ico = document.createElement("span");
+    ico.className = "st-head-ico";
+    ico.dataset.tone = isAi ? "indigo" : "slate";
+    ico.setAttribute("aria-hidden", "true");
+    ico.innerHTML = `<svg class="i"><use href="${isAi ? "#i-puzzle" : "#i-sliders"}"></use></svg>`;
+    const txt = document.createElement("span");
+    txt.textContent = firstSpan.textContent || "";
+    wrap.append(ico, txt);
+    firstSpan.replaceWith(wrap);
+  }
+  return panel.dataset.stCat;
+}
+
+function _syncSettingsGridPanels(cat = _activeSettingsCat) {
+  document.querySelectorAll("#page-settings .settings-grid > .panel").forEach((panel) => {
+    const panelCat = _ensureSettingsPanelMeta(panel);
+    panel.hidden = panelCat !== cat;
+  });
+}
+
 function openSettingsSection(target) {
   let cat = target;
   if (!SETTINGS_TABS.includes(cat)) {
     const el = typeof target === "string" ? $(target) : target;
-    cat = el?.closest?.("[data-st-cat]")?.dataset.stCat || "general";
+    const hostPanel = el?.closest?.("#page-settings .settings-grid > .panel");
+    cat = (hostPanel ? _ensureSettingsPanelMeta(hostPanel) : el?.closest?.("[data-st-cat]")?.dataset.stCat) || "general";
   }
+  _activeSettingsCat = cat;
   try { localStorage.setItem("moltskin.settings_tab", cat); } catch (_) {}
   document.querySelectorAll("#settingsJumpBar [data-st-tab]").forEach((btn) => {
     const on = btn.dataset.stTab === cat;
@@ -1630,9 +1691,7 @@ function openSettingsSection(target) {
     btn.setAttribute("aria-selected", String(on));
     btn.tabIndex = on ? 0 : -1;
   });
-  document.querySelectorAll("#page-settings .settings-grid > [data-st-cat]").forEach((panel) => {
-    panel.hidden = panel.dataset.stCat !== cat;
-  });
+  _syncSettingsGridPanels(cat);
   const scroller = $("settingsScroll");
   if (scroller) scroller.scrollTop = 0;
   // 图表在隐藏状态下宽度为 0，切换后触发一次重排
@@ -1655,6 +1714,10 @@ if ($("settingsJumpBar")) {
     openSettingsSection(tabs[next].dataset.stTab);
     tabs[next].focus();
   });
+  const settingsGridEl = document.querySelector("#page-settings .settings-grid");
+  if (settingsGridEl && typeof MutationObserver !== "undefined") {
+    new MutationObserver(() => _syncSettingsGridPanels(_activeSettingsCat)).observe(settingsGridEl, { childList: true });
+  }
   let initialTab = "general";
   try { initialTab = localStorage.getItem("moltskin.settings_tab") || "general"; } catch (_) {}
   openSettingsSection(SETTINGS_TABS.includes(initialTab) ? initialTab : "general");

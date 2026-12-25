@@ -67,14 +67,28 @@ async function consumeAgentSSE(path, payload, botContainer) {
   let awaitingConfirm = false;
 
   let reasoningEl = null;
+  let reasoningStartMs = 0;
   let textEl = null;
   let rawTextBuf = "";
+  const markdownSegments = botContainer._rawMarkdown ? [botContainer._rawMarkdown] : [];
+  let segIdx = -1;
   let hasVisibleOutput = false;
+  const turnStartMs = performance.now();
   const stepEls = new Map();
+
+  const sealReasoningTimer = () => {
+    if (reasoningEl && reasoningStartMs && !reasoningEl.dataset.timed) {
+      reasoningEl.dataset.timed = "1";
+      const sec = Math.max(0.1, (performance.now() - reasoningStartMs) / 1000).toFixed(1);
+      const sum = reasoningEl.querySelector("summary");
+      if (sum) sum.textContent = `思考过程 · ${sec}s`;
+    }
+  };
 
   const resetTextSegment = () => {
     textEl = null;
     rawTextBuf = "";
+    segIdx = -1;
   };
 
   const ensureTextEl = () => {
@@ -82,6 +96,8 @@ async function consumeAgentSSE(path, payload, botContainer) {
       textEl = document.createElement("div");
       textEl.className = "agent-bot-text";
       botContainer.appendChild(textEl);
+      markdownSegments.push("");
+      segIdx = markdownSegments.length - 1;
     }
     return textEl;
   };
@@ -120,22 +136,30 @@ async function consumeAgentSSE(path, payload, botContainer) {
         }
       } else if (ev.type === "reasoning") {
         hasVisibleOutput = true;
+        if (!reasoningStartMs) reasoningStartMs = performance.now();
         if (!reasoningEl) {
           reasoningEl = document.createElement("details");
           reasoningEl.className = "agent-reasoning";
           reasoningEl.open = true;
-          reasoningEl.innerHTML = `<summary>思考过程</summary><pre></pre>`;
+          reasoningEl.innerHTML = `<summary>思考中…</summary><pre></pre>`;
           botContainer.appendChild(reasoningEl);
         }
         reasoningEl.querySelector("pre").textContent += ev.delta || "";
         resetTextSegment();
       } else if (ev.type === "text") {
         hasVisibleOutput = true;
+        sealReasoningTimer();
         if (reasoningEl) reasoningEl.open = false;
         rawTextBuf += ev.delta || "";
-        ensureTextEl().innerHTML = renderAgentMarkdown(rawTextBuf);
+        const targetTextEl = ensureTextEl();
+        if (segIdx >= 0) {
+          markdownSegments[segIdx] = rawTextBuf;
+          botContainer._rawMarkdown = markdownSegments.filter(Boolean).join("\n\n");
+        }
+        targetTextEl.innerHTML = renderAgentMarkdown(rawTextBuf);
       } else if (ev.type === "step_start") {
         hasVisibleOutput = true;
+        sealReasoningTimer();
         resetTextSegment();
         markAiStepStart(ev.call_id, ev.tool, ev.profile, ev.profiles, ev.title || "");
         const step = document.createElement("div");
@@ -332,6 +356,7 @@ async function consumeAgentSSE(path, payload, botContainer) {
       botContainer.appendChild(errBox);
     }
   } finally {
+    sealReasoningTimer();
     for (const [, step] of stepEls) {
       if (!step.classList.contains("ok") && !step.classList.contains("err")) {
         step.classList.add("err");
@@ -340,6 +365,13 @@ async function consumeAgentSSE(path, payload, botContainer) {
         const sub = step.querySelector("small");
         if (sub && (!sub.textContent || sub.textContent === "执行中…")) sub.textContent = "已中断";
       }
+    }
+    if (!aborted && hasVisibleOutput && !awaitingConfirm) {
+      attachAgentBotMeta(botContainer, {
+        durationMs: performance.now() - turnStartMs,
+        model: agentState.modelLabel || agentState.model,
+        ts: new Date().toISOString(),
+      });
     }
     if (agentState.abortCtrl === ctrl) {
       agentState.abortCtrl = null;
@@ -373,7 +405,7 @@ function syncAgentComposerInputState() {
   }
 }
 
-async function sendAgentPrompt(customText) {
+async function sendAgentPrompt(customText, turnOpts = null) {
   if (voiceState.recording) stopVoiceDictation();
   let text = (typeof customText === "string" ? customText : $("agentInput").value).trim();
   if (agentState.streaming) {
@@ -387,8 +419,9 @@ async function sendAgentPrompt(customText) {
     toast("已排队，当前轮次完成后自动发送");
     return;
   }
-  const sentEndpoints = [...agentState.attachedEndpoints];
-  const sentMedia = [...agentState.attachedMedia];
+  const sentPinned = Array.isArray(turnOpts?.pinned) ? [...turnOpts.pinned] : [...agentState.pinnedIds];
+  const sentEndpoints = Array.isArray(turnOpts?.endpoints) ? [...turnOpts.endpoints] : [...agentState.attachedEndpoints];
+  const sentMedia = Array.isArray(turnOpts?.media) ? [...turnOpts.media] : [...agentState.attachedMedia];
   if (!text && sentMedia.length) {
     const hasImg = sentMedia.some((m) => m.kind === "image");
     text = hasImg
@@ -402,7 +435,7 @@ async function sendAgentPrompt(customText) {
     $("agentInput").value = "";
     syncAgentComposerInputState();
   }
-  if (sentEndpoints.length || sentMedia.length) {
+  if (!turnOpts && (sentEndpoints.length || sentMedia.length)) {
     agentState.attachedEndpoints = [];
     agentState.attachedMedia = [];
     renderPinnedWindowChips();
@@ -421,26 +454,14 @@ async function sendAgentPrompt(customText) {
   $("agentWelcome").hidden = true;
 
   const timeline = $("agentTimeline");
-  const uBubble = document.createElement("div");
-  uBubble.className = "agent-msg-user";
-  const mediaParts = renderAgentUserMediaHtml(sentMedia);
-  if (agentState.pinnedIds.length || sentEndpoints.length || mediaParts.videoPinsHtml || mediaParts.thumbsHtml) {
-    const winPinsHtml = agentState.pinnedIds.map((pid) => {
-      const p = state.profiles.find((x) => x.id === pid);
-      return `<span class="agent-user-pin">@ ${esc(p ? `#${profileSeq(pid)} ${p.name}` : pid)}</span>`;
-    }).join("");
-    const epPinsHtml = sentEndpoints.map((ep) =>
-      `<span class="agent-user-pin is-endpoint">⚡ ${esc(ep.title || ep.endpoint)}</span>`
-    ).join("");
-    const allPins = `${winPinsHtml}${epPinsHtml}${mediaParts.videoPinsHtml}`;
-    uBubble.innerHTML = `${allPins ? `<div class="agent-user-pins">${allPins}</div>` : ""}${mediaParts.thumbsHtml}<div class="agent-msg-user-text">${esc(text)}</div>`;
-  } else {
-    const txtDiv = document.createElement("div");
-    txtDiv.className = "agent-msg-user-text";
-    txtDiv.textContent = text;
-    uBubble.appendChild(txtDiv);
-  }
-  timeline.appendChild(uBubble);
+  const uTurn = buildAgentUserTurnEl({
+    text,
+    pinned: sentPinned,
+    endpoints: sentEndpoints,
+    media: sentMedia,
+    ts: new Date().toISOString(),
+  });
+  timeline.appendChild(uTurn);
   if (!agentState.title || agentState.title === "新对话") {
     agentState.title = text.replace(/\s+/g, " ").slice(0, 22);
   }
@@ -457,12 +478,180 @@ async function sendAgentPrompt(customText) {
     mode: agentState.mode,
     input_mode: agentState.inputMode,
     model: `${agentState.provider}::${agentState.model}`,
-    pinned_profile_ids: agentState.pinnedIds,
+    pinned_profile_ids: sentPinned,
     attached_endpoints: sentEndpoints,
     attached_media: sentMedia,
     workspace: localStorage.getItem("moltskin.ws_mode") || "base",
   }, botBox);
 }
+
+async function rewindAgentToUserTurn(userTurnEl, { resend = false } = {}) {
+  const timeline = $("agentTimeline");
+  if (!timeline || !userTurnEl) return;
+  const allUserTurns = [...timeline.querySelectorAll(":scope > .agent-turn-user")];
+  const turnIdx = allUserTurns.indexOf(userTurnEl);
+  if (turnIdx < 0) return;
+  const payload = userTurnEl._turnPayload || {
+    text: (userTurnEl.querySelector(".agent-msg-user-text")?.textContent || "").trim(),
+    pinned: [],
+    endpoints: [],
+    media: [],
+  };
+
+  if (agentState.streaming) {
+    await stopAgentStream();
+  }
+  if (agentState.sessionId) {
+    try {
+      await api("/agent/rewind", {
+        method: "POST",
+        body: JSON.stringify({ session_id: agentState.sessionId, turn_index: turnIdx }),
+      });
+    } catch (err) {
+      toast(err.message || "回退对话失败", true);
+      return;
+    }
+  }
+
+  let cursor = userTurnEl;
+  while (cursor) {
+    const next = cursor.nextSibling;
+    cursor.remove();
+    cursor = next;
+  }
+
+  const hasRemaining = Boolean(timeline.children.length);
+  $("agentWelcome").hidden = hasRemaining;
+  if (!hasRemaining) {
+    agentState.title = "新对话";
+  }
+  syncAgentModeUI();
+
+  if (resend) {
+    await sendAgentPrompt(payload.text, payload);
+    return;
+  }
+
+  const inp = $("agentInput");
+  if (Array.isArray(payload.pinned) && payload.pinned.length) {
+    agentState.pinnedIds = [...new Set(payload.pinned)];
+  }
+  if (Array.isArray(payload.endpoints) && payload.endpoints.length) {
+    agentState.attachedEndpoints = [...payload.endpoints];
+  }
+  if (Array.isArray(payload.media) && payload.media.length) {
+    agentState.attachedMedia = [...payload.media];
+  }
+  renderPinnedWindowChips();
+  if (inp) {
+    inp.value = payload.text || "";
+    syncAgentComposerInputState();
+    inp.focus();
+    inp.setSelectionRange(inp.value.length, inp.value.length);
+  }
+}
+
+/* ---------------- 对话时间轴交互（复制 / 回退重编 / 重新生成 / 点击 #序号 启窗） ---------------- */
+$("agentTimeline")?.addEventListener("click", async (e) => {
+  const userBtn = e.target.closest("[data-user-act]");
+  if (userBtn) {
+    const turnEl = userBtn.closest(".agent-turn-user");
+    if (!turnEl) return;
+    const act = userBtn.dataset.userAct;
+    if (act === "copy") {
+      const txt = turnEl._turnPayload?.text ?? (turnEl.querySelector(".agent-msg-user-text")?.textContent || "");
+      try {
+        await navigator.clipboard.writeText(txt);
+        flashAgentTurnBtn(userBtn);
+      } catch (_) {
+        toast("复制失败，请手动选中复制", true);
+      }
+      return;
+    }
+    if (act === "rewind") {
+      await rewindAgentToUserTurn(turnEl, { resend: false });
+      return;
+    }
+  }
+
+  const botBtn = e.target.closest("[data-bot-act]");
+  if (botBtn) {
+    const botEl = botBtn.closest(".agent-msg-bot");
+    if (!botEl) return;
+    const act = botBtn.dataset.botAct;
+    if (act === "copy") {
+      const txt = extractAgentBotCopyText(botEl);
+      if (!txt) return;
+      try {
+        await navigator.clipboard.writeText(txt);
+        flashAgentTurnBtn(botBtn);
+      } catch (_) {
+        toast("复制失败，请手动选中复制", true);
+      }
+      return;
+    }
+    if (act === "regen") {
+      let prev = botEl.previousElementSibling;
+      while (prev && !prev.classList.contains("agent-turn-user")) {
+        prev = prev.previousElementSibling;
+      }
+      if (prev) {
+        await rewindAgentToUserTurn(prev, { resend: true });
+      }
+      return;
+    }
+  }
+
+  const codeBtn = e.target.closest("[data-ag-copy-code]");
+  if (codeBtn) {
+    const codeTxt = codeBtn.closest(".ag-code-block")?.querySelector("pre code")?.textContent || "";
+    try {
+      await navigator.clipboard.writeText(codeTxt);
+      flashAgentTurnBtn(codeBtn);
+    } catch (_) {
+      toast("复制代码失败", true);
+    }
+    return;
+  }
+
+  const winChip = e.target.closest("[data-ag-win-id]");
+  if (winChip) {
+    const pid = winChip.dataset.agWinId;
+    const prof = state.profiles.find((x) => x.id === pid);
+    if (!prof) return;
+    const seq = winChip.dataset.agWinSeq || profileSeq(pid);
+    if (e.altKey) {
+      if (!agentState.pinnedIds.includes(pid)) {
+        agentState.pinnedIds.push(pid);
+        renderPinnedWindowChips();
+      }
+      toast(`已引用窗口 #${seq} ${prof.name}`);
+      $("agentInput")?.focus();
+      return;
+    }
+    if (typeof startProfile === "function") {
+      winChip.disabled = true;
+      try {
+        await startProfile(pid);
+        winChip.classList.add("is-running");
+      } finally {
+        winChip.disabled = false;
+      }
+    }
+  }
+});
+
+$("agentTimeline")?.addEventListener("dblclick", (e) => {
+  const bubble = e.target.closest(".agent-msg-user");
+  if (!bubble || e.target.closest("a, button")) return;
+  const sel = window.getSelection?.()?.toString?.() || "";
+  if (sel.trim().length > 0 && !agentState.streaming) {
+    // Allow normal double-click word selection unless user double-clicked empty padding; wait: keep explicit undo icon clean, only trigger on Alt+dblclick so normal text selection is never hijacked!
+    if (!e.altKey) return;
+  }
+  const turnEl = bubble.closest(".agent-turn-user");
+  if (turnEl) rewindAgentToUserTurn(turnEl, { resend: false });
+});
 
 /* ---------------- 左侧拖入右侧 AI 对话（采集接口卡片 / 浏览器窗口） ---------------- */
 (function initAgentDropZone() {

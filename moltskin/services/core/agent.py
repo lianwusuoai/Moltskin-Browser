@@ -79,7 +79,10 @@ from .agent_providers import (  # noqa: F401
     duplicate_provider,
     fetch_provider_models,
     get_agent_config,
+    parse_provider_paste,
+    quick_import_provider,
     resolve_model_target,
+    speedtest_providers,
     test_deepseek_connection,
     transcribe_audio_base64,
     update_agent_config,
@@ -1651,6 +1654,61 @@ class AgentOrchestrator:
                     sess.turn_lock.release()
         return {"stopped": True, "session_id": session_id}
 
+    def rewind_session(self, session_id: str, turn_index: int) -> dict[str, Any]:
+        """Truncate a conversation back to *turn_index* (0-based user turn), dropping that turn and any later turns."""
+        sess = self.get_or_create_session(session_id)
+        sess.pause_event.clear()
+        sess.paused_profile_id = ""
+        sess.pause_reason = ""
+        sess.cancel_event.set()
+        idx = max(0, int(turn_index))
+        acquired = sess.turn_lock.acquire(timeout=1.0)
+        try:
+            sess.pending = None
+            ui_user_pos = [
+                i for i, ev in enumerate(sess.ui_events)
+                if isinstance(ev, dict) and ev.get("type") == "user"
+            ]
+            total_ui_turns = len(ui_user_pos)
+            if idx < total_ui_turns:
+                turns_to_drop = total_ui_turns - idx
+                sess.ui_events = sess.ui_events[: ui_user_pos[idx]]
+                msg_user_pos = [
+                    i for i, m in enumerate(sess.messages)
+                    if isinstance(m, dict) and m.get("role") == "user"
+                ]
+                if turns_to_drop >= len(msg_user_pos):
+                    sess.messages = []
+                elif turns_to_drop > 0:
+                    cut = msg_user_pos[-turns_to_drop]
+                    sess.messages = _sanitize_tool_call_history(sess.messages[:cut])
+            else:
+                turns_to_drop = 0
+
+            remaining = len([
+                ev for ev in sess.ui_events
+                if isinstance(ev, dict) and ev.get("type") == "user"
+            ])
+            if not sess.messages and not sess.ui_events:
+                if not sess.title_custom:
+                    sess.title = "新对话"
+                try:
+                    with db.session() as conn:
+                        conn.execute("DELETE FROM agent_threads WHERE id=?", (sess.session_id,))
+                except Exception:  # noqa: BLE001
+                    pass
+            elif acquired:
+                self._persist_session(sess)
+        finally:
+            if acquired:
+                sess.turn_lock.release()
+        return {
+            "session_id": sess.session_id,
+            "turn_index": idx,
+            "dropped_turns": turns_to_drop,
+            "remaining_turns": remaining,
+        }
+
     def pause_for_takeover(self, session_id: str, *, profile_id: str = "", reason: str = "") -> dict[str, Any]:
         """Pause an active Side Agent turn cleanly for manual browser takeover without dropping the conversation."""
         with self._lock:
@@ -1889,6 +1947,7 @@ class AgentOrchestrator:
                 "text": clean_prompt,
                 "pinned": list(sess.pinned_profile_ids),
                 "endpoints": list(sess.attached_endpoints),
+                "ts": db.now(),
             }
             if normalized_media:
                 user_ui_ev["media"] = normalized_media
@@ -2294,6 +2353,7 @@ class AgentOrchestrator:
 
                 assistant_msg: dict[str, Any] | None = None
                 emitted_committed = False
+                round_reasoning: list[str] = []
                 try:
                     for ev in completion_fn(
                         wire_msgs, model=model, api_key=api_key, cancel_event=ev_flag
@@ -2302,7 +2362,10 @@ class AgentOrchestrator:
                             assistant_msg = ev["message"]
                             emitted_committed = True
                         else:
-                            if ev["type"] != "reasoning":
+                            if ev["type"] == "reasoning":
+                                if ev.get("delta"):
+                                    round_reasoning.append(str(ev["delta"]))
+                            else:
                                 emitted_committed = True
                             yield _sse(ev)
                 except AgentError as exc:
@@ -2313,6 +2376,7 @@ class AgentOrchestrator:
                         and agent_vision.is_vision_unsupported_error(str(exc))
                     ):
                         vision_fallback_disabled = True
+                        round_reasoning.clear()
                         if not vision_notice_sent:
                             notice_source = (
                                 "screenshot"
@@ -2342,6 +2406,8 @@ class AgentOrchestrator:
                             if ev["type"] == "_assistant_done":
                                 assistant_msg = ev["message"]
                             else:
+                                if ev["type"] == "reasoning" and ev.get("delta"):
+                                    round_reasoning.append(str(ev["delta"]))
                                 yield _sse(ev)
                     else:
                         if sess.pause_event.is_set():
@@ -2365,8 +2431,17 @@ class AgentOrchestrator:
                     exhausted_rounds = False
                     break
                 sess.messages.append(assistant_msg)
+                if round_reasoning:
+                    r_txt = "".join(round_reasoning).strip()
+                    if r_txt:
+                        sess.ui_events.append({"type": "reasoning", "text": r_txt[:6000]})
                 if assistant_msg.get("content"):
-                    sess.ui_events.append({"type": "bot_text", "text": assistant_msg["content"]})
+                    sess.ui_events.append({
+                        "type": "bot_text",
+                        "text": assistant_msg["content"],
+                        "ts": db.now(),
+                        "model": model,
+                    })
 
                 tool_calls = assistant_msg.get("tool_calls") or []
                 if not tool_calls:

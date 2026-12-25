@@ -78,6 +78,7 @@
     <div class="agent-foot">
       <div class="agent-queue-bar" id="agentQueueBar" hidden aria-live="polite"></div>
       <div class="agent-composer" id="agentComposerBox">
+        <div class="ag-cpop" id="agentComposerPop" hidden role="listbox" aria-label="对话参数选择"></div>
         <div class="agent-context-row">
           <button type="button" class="agent-pin-add" id="agentPinAddBtn" title="引用指定浏览器窗口"><svg class="i" aria-hidden="true"><use href="#i-at"/></svg><span>引用窗口</span></button>
           <button type="button" class="agent-pin-add" id="agentAttachMediaBtn" title="上传、拖入或粘贴图片/视频：图片支持 AI 看图理解，也可用于社媒发帖"><svg class="i" aria-hidden="true"><use href="#i-import"/></svg><span>传视频/图</span></button>
@@ -86,26 +87,39 @@
         </div>
         <textarea id="agentInput" rows="2" aria-label="输入指令" placeholder="交代一声，或输入 @ 点选哪一扇窗…"></textarea>
         <div class="agent-composer-bar" id="agentPinBar">
-          <select class="agent-model-select" id="agentModelSelect" aria-label="选择模型">
+          <select class="agent-model-select" id="agentModelSelect" aria-label="选择模型" hidden>
             <option value="deepseek-chat">DeepSeek V4.1 Flash</option>
             <option value="deepseek-reasoner">DeepSeek R1</option>
           </select>
+          <button type="button" class="ag-cpill ag-cpill-model" id="agentModelBtn" data-cpop="model" aria-haspopup="listbox" aria-expanded="false" title="切换模型与线路">
+            <span class="ag-cpill-logo" id="agentModelBtnLogo" aria-hidden="true"></span>
+            <span class="ag-cpill-label" id="agentModelBtnLabel" translate="no">DeepSeek Flash</span>
+            <svg class="i ag-cpill-chev" aria-hidden="true"><use href="#i-chev"/></svg>
+          </button>
           <span class="agent-composer-spacer"></span>
-          <div class="agent-mode-wrap agent-input-mode-wrap" id="agentInputModeWrap" data-input-mode="auto" title="智能操控：社媒与高风控页自动走生物特征拟人，常规页走极速直达">
-            <svg class="i" aria-hidden="true"><use id="agentInputModeIcon" href="#i-sliders"/></svg>
-            <select class="agent-mode-select" id="agentInputModeSelect" aria-label="操控模式">
+          <div class="agent-mode-wrap agent-input-mode-wrap" id="agentInputModeWrap" data-input-mode="auto">
+            <select class="agent-mode-select" id="agentInputModeSelect" aria-label="操控模式" hidden>
               <option value="auto">智能操控</option>
               <option value="fast">极速操控</option>
               <option value="human">生物特征</option>
             </select>
+            <button type="button" class="ag-cpill" id="agentInputModeBtn" data-cpop="inputMode" data-input-mode="auto" aria-haspopup="listbox" aria-expanded="false" title="智能操控：社媒与高风控页自动走生物特征拟人，常规页走极速直达">
+              <svg class="i ag-cpill-ico" aria-hidden="true"><use id="agentInputModeIcon" href="#i-sliders"/></svg>
+              <span class="ag-cpill-label" id="agentInputModeLabel">智能操控</span>
+              <svg class="i ag-cpill-chev" aria-hidden="true"><use href="#i-chev"/></svg>
+            </button>
           </div>
-          <div class="agent-mode-wrap" id="agentModeWrap" title="操作账号与最终发布前均需人工审批">
-            <svg class="i" aria-hidden="true"><use href="#i-shield"/></svg>
-            <select class="agent-mode-select" id="agentModeSelect" aria-label="安全执行模式">
+          <div class="agent-mode-wrap" id="agentModeWrap">
+            <select class="agent-mode-select" id="agentModeSelect" aria-label="安全执行模式" hidden>
               <option value="confirm_account">审批模式</option>
               <option value="confirm_publish">自动模式</option>
               <option value="auto">Solo模式</option>
             </select>
+            <button type="button" class="ag-cpill" id="agentModeBtn" data-cpop="execMode" data-exec-mode="confirm_account" aria-haspopup="listbox" aria-expanded="false" title="操作账号与最终发布前均需人工确认">
+              <svg class="i ag-cpill-ico" aria-hidden="true"><use id="agentExecModeIcon" href="#i-shield"/></svg>
+              <span class="ag-cpill-label" id="agentExecModeLabel">审批模式</span>
+              <svg class="i ag-cpill-chev" aria-hidden="true"><use href="#i-chev"/></svg>
+            </button>
           </div>
           <div class="agent-composer-actions">
             <button type="button" class="agent-voice-btn" id="agentVoiceBtn" title="语音输入指令" aria-label="语音输入">
