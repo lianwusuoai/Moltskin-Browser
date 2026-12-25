@@ -629,6 +629,7 @@ def op_browser_update(
                     custom_ua or preset.get("chromium_user_agent") or "",
                 ),
             )
+            db.mount_default_extensions(conn, profile_id)
             if parsed_cookies:
                 cookie_store.write_cookies(user_data_dir, parsed_cookies, mode="replace", engine="chromium")
             row = conn.execute(_profile_base_query() + " WHERE p.id=?", (profile_id,)).fetchone()

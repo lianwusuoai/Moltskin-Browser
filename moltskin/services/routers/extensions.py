@@ -24,6 +24,7 @@ def _serialize_extension(row: sqlite3.Row) -> dict[str, Any]:
         "filename": row["filename"],
         "size": row["size"],
         "enabled": bool(row["enabled"]),
+        "auto_mount": bool(row["auto_mount"]) if "auto_mount" in row.keys() else False,
         "created_at": row["created_at"],
         "icon": extensions.icon_data_url(row["id"]),
         "profiles": row["profiles"] if "profiles" in row.keys() else 0,
@@ -65,13 +66,14 @@ def upload_extension(payload: dict[str, Any]):
         info = extensions.install(ext_id, archive, filename)
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "BAD_EXTENSION", "message": str(exc)})
+    auto_mount = 1 if payload.get("auto_mount") else 0
     ts = db.now()
     with db.session() as conn:
         conn.execute(
-            "INSERT INTO extensions(id, name, version, description, filename, size, enabled, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, 1, ?)",
+            "INSERT INTO extensions(id, name, version, description, filename, size, enabled, auto_mount, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)",
             (ext_id, info["name"], info["version"], info["description"], filename,
-             extensions.size_of(ext_id), ts),
+             extensions.size_of(ext_id), auto_mount, ts),
         )
     db.log("extension.upload", ext_id, {"name": info["name"]})
     with db.session() as conn:
@@ -162,10 +164,11 @@ def install_extension_from_store(payload: dict[str, Any]):
                 (info["name"], info["version"], info["description"], filename, extensions.size_of(ext_id), ext_id),
             )
         else:
+            auto_mount = 1 if payload.get("auto_mount") else 0
             conn.execute(
-                "INSERT INTO extensions(id, name, version, description, filename, size, enabled, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, 1, ?)",
-                (ext_id, info["name"], info["version"], info["description"], filename, extensions.size_of(ext_id), ts),
+                "INSERT INTO extensions(id, name, version, description, filename, size, enabled, auto_mount, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)",
+                (ext_id, info["name"], info["version"], info["description"], filename, extensions.size_of(ext_id), auto_mount, ts),
             )
         if raw_profile_ids:
             valid_pids = [
@@ -211,12 +214,22 @@ def _require_safe_ext_id(ext_id: str) -> str:
 @router.patch("/api/v1/extensions/{ext_id}")
 def update_extension(ext_id: str, payload: dict[str, Any]):
     safe_id = _require_safe_ext_id(ext_id)
+    updates: list[str] = []
+    params: list[Any] = []
     if "enabled" in payload:
+        updates.append("enabled=?")
+        params.append(1 if payload["enabled"] else 0)
+    if "auto_mount" in payload:
+        updates.append("auto_mount=?")
+        params.append(1 if payload["auto_mount"] else 0)
+    if updates:
         with db.session() as conn:
-            conn.execute(
-                "UPDATE extensions SET enabled=? WHERE id=?",
-                (1 if payload["enabled"] else 0, safe_id),
+            cur = conn.execute(
+                f"UPDATE extensions SET {', '.join(updates)} WHERE id=?",
+                (*params, safe_id),
             )
+            if cur.rowcount == 0:
+                raise HTTPException(404, detail={"code": "EXTENSION_NOT_FOUND", "message": "扩展不存在"})
     return {"data": {"id": safe_id}}
 
 

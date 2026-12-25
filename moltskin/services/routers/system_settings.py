@@ -384,6 +384,7 @@ def _store_import_profile(item: Any) -> str:
             _set_profile_module(
                 conn, profile_id, _normalize_modules(item.modules, item.module)
             )
+            db.mount_default_extensions(conn, profile_id)
             user_data_dir.mkdir(mode=0o700)
             cleanup.callback(user_data_dir.rmdir)
         cleanup.pop_all()

@@ -783,6 +783,17 @@ def _launch_impl(
     except team_sync.TeamSyncError as exc:
         raise LaunchError(exc.code, exc.message, exc.status) from exc
 
+    if proxy and bool(proxy.get("auto_refresh")) and str(proxy.get("refresh_url") or "").strip():
+        from . import proxy_checker
+
+        try:
+            proxy_checker.trigger_proxy_refresh(str(proxy["refresh_url"]), timeout=6.0)
+            db.log("proxy.auto_refresh", proxy["id"], {"profile_id": profile_id})
+        except ValueError as exc:
+            if db.get_setting("require_proxy_ok", False):
+                raise LaunchError("PROXY_REFRESH_FAILED", f"启动前自动刷新代理 IP 失败：{exc}", 422) from exc
+            db.log("proxy.auto_refresh_warn", proxy["id"], {"profile_id": profile_id, "error": str(exc)})
+
     from . import memory_governor
     memory_governor.ensure_capacity_for_launch(profile_id)
 

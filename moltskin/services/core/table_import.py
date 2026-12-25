@@ -2544,6 +2544,7 @@ def commit_table(
                         "ON CONFLICT(profile_id) DO UPDATE SET module=excluded.module",
                         (profile_id, item.modules),
                     )
+                db.mount_default_extensions(conn, profile_id)
 
                 if item.cookies:
                     table_cookie_import.remember(conn, batch_id, item, profile_id)

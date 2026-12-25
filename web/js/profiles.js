@@ -1211,6 +1211,8 @@ $("confirmProfile").onclick = async () => {
           port: pPort,
           username: $("fCustomUser").value.trim() || null,
           password: $("fCustomPass").value || null,
+          refresh_url: ($("fCustomRefreshUrl")?.value || "").trim(),
+          auto_refresh: Boolean($("fCustomAutoRefresh")?.checked),
         }),
       });
       payload.proxy_id = createdProxy.id;

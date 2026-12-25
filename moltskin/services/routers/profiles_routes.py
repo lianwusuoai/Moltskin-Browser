@@ -474,6 +474,7 @@ def create_profile(payload: NewProfile):
             raise HTTPException(422, detail={"code": "INVALID_SOCIAL_ACCOUNT", "message": str(exc)}) from exc
     with db.session() as conn:  # always write a row so the one-time inference never overrides this choice
         _set_profile_module(conn, profile_id, _normalize_modules(effective.modules, effective.module))
+        db.mount_default_extensions(conn, profile_id)
         next_ord = int(conn.execute("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM profiles").fetchone()[0])
         conn.execute("UPDATE profiles SET sort_order=? WHERE id=?", (next_ord, profile_id))
     db.log("profile.create", profile_id, {"name": effective.name})
@@ -898,6 +899,11 @@ def duplicate_profile(
     with db.session() as conn:
         src = conn.execute("SELECT module FROM profile_modules WHERE profile_id=?", (profile_id,)).fetchone()
         _set_profile_module(conn, new_profile_id, src["module"] if src else "")
+        conn.execute(
+            "INSERT OR IGNORE INTO profile_extensions(profile_id, ext_id) "
+            "SELECT ?, ext_id FROM profile_extensions WHERE profile_id=?",
+            (new_profile_id, profile_id),
+        )
         next_ord = int(conn.execute("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM profiles").fetchone()[0])
         conn.execute("UPDATE profiles SET sort_order=? WHERE id=?", (next_ord, new_profile_id))
     db.log("profile.duplicate", new_profile_id, {"from": profile_id, "randomize_hardware": do_randomize_hw})
@@ -1075,7 +1081,7 @@ def batch_profiles(payload: BatchRequest, request: Request):
     if not ok_acl:
         raise HTTPException(403, detail={"code": acl_code, "message": acl_msg, "required_scope": "profile-acl"})
     action = payload.action
-    if action not in ("launch", "stop", "delete", "trash", "move", "module", "tag"):
+    if action not in ("launch", "stop", "delete", "trash", "move", "module", "tag", "startup"):
         raise HTTPException(422, detail={"code": "INVALID_ACTION", "message": "不支持的操作"})
     max_batch = 500 if action in ("launch", "stop") else 5000
     if len(payload.ids) > max_batch:
@@ -1154,11 +1160,50 @@ def batch_profiles(payload: BatchRequest, request: Request):
                 results.append({"id": profile_id, "ok": True, "affected": 1})
 
     elif action == "tag":
+        tag_mode = payload.tag_mode or "replace"
+        incoming_tags = [str(t).strip() for t in (payload.tags or []) if str(t).strip()]
+        with db.session() as conn:
+            for profile_id in payload.ids:
+                row = conn.execute("SELECT tags FROM profiles WHERE id=?", (profile_id,)).fetchone()
+                if row is None:
+                    results.append({
+                        "id": profile_id,
+                        "ok": False,
+                        "affected": 0,
+                        "error": {"code": "PROFILE_NOT_FOUND", "message": "环境不存在或已移除"},
+                    })
+                    continue
+                if tag_mode == "clear":
+                    next_tags: list[str] = []
+                elif tag_mode == "append":
+                    try:
+                        existing_tags = json.loads(row["tags"] or "[]")
+                        if not isinstance(existing_tags, list):
+                            existing_tags = []
+                    except json.JSONDecodeError:
+                        existing_tags = []
+                    next_tags = list(dict.fromkeys([*(str(x).strip() for x in existing_tags if str(x).strip()), *incoming_tags]))
+                else:
+                    next_tags = list(dict.fromkeys(incoming_tags))
+                conn.execute(
+                    "UPDATE profiles SET tags=?, updated_at=? WHERE id=?",
+                    (json.dumps(next_tags, ensure_ascii=False), db.now(), profile_id),
+                )
+                results.append({"id": profile_id, "ok": True, "affected": 1})
+
+    elif action == "startup":
+        page_mode = (payload.startup_page or "").strip()
+        if page_mode not in ("default", "dashboard", "blank", "restore", "custom"):
+            raise HTTPException(422, detail={"code": "INVALID_STARTUP_PAGE", "message": "请选择有效的启动页模式"})
+        urls = list(payload.startup_urls or []) if page_mode == "custom" else []
+        if page_mode == "custom" and not urls:
+            raise HTTPException(422, detail={"code": "MISSING_STARTUP_URLS", "message": "指定启动网址模式请至少填写一个有效网址（http:// 或 https://）"})
+        urls_json = json.dumps(urls, ensure_ascii=False)
         with db.session() as conn:
             for profile_id in payload.ids:
                 cur = conn.execute(
-                    "UPDATE profiles SET tags=?, updated_at=? WHERE id=?",
-                    (json.dumps(payload.tags or [], ensure_ascii=False), db.now(), profile_id),
+                    "UPDATE profiles SET startup_page=?, startup_urls=?, updated_at=? WHERE id=?",
+                    (page_mode, urls_json, db.now(), profile_id),
                 )
                 if cur.rowcount > 0:
                     results.append({"id": profile_id, "ok": True, "affected": cur.rowcount})

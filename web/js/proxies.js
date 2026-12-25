@@ -257,6 +257,7 @@ function renderProxies() {
     <td class="proxy-use-cell" data-label="绑定环境"><span class="proxy-use-pill ${usedCnt ? "" : "zero"}">${usedCnt ? `${usedCnt} 窗口` : "0"}</span>${riskBadge}</td>
     <td class="proxy-time-cell mono" data-label="最近检测">${esc(fmtTime(p.last_checked_at))}</td>
     <td class="proxy-action-cell"><div class="action-cell">
+      ${p.refresh_url ? `<button class="btn small" data-proxy-refresh="${p.id}" title="请求刷新 URL 切换新出口 IP 并复测">刷新IP</button>` : ""}
       <button class="btn small" data-check="${p.id}">检测</button>
       <button class="icon-btn danger" data-proxy-del="${p.id}" aria-label="删除代理">${icon("trash")}</button>
     </div></td>
@@ -296,12 +297,16 @@ $("proxyForm").addEventListener("submit", async (e) => {
     port: Number($("pPort").value),
     username: $("pUser").value.trim() || null,
     password: $("pPass").value || null,
+    refresh_url: ($("pRefreshUrl")?.value || "").trim(),
+    auto_refresh: Boolean($("pAutoRefresh")?.checked),
   };
   if (!payload.name || !payload.host || !payload.port) return toast("名称/主机/端口必填", true);
   try {
     const created = await api("/proxies", { method: "POST", body: JSON.stringify(payload) });
     $("pName").value = ""; $("pHost").value = ""; $("pPort").value = "";
     $("pUser").value = ""; $("pPass").value = "";
+    if ($("pRefreshUrl")) $("pRefreshUrl").value = "";
+    if ($("pAutoRefresh")) $("pAutoRefresh").checked = false;
     showProxyForm(false);
     toast("已添加，正在检测…");
     await refreshProxies();
@@ -315,8 +320,29 @@ $("proxyForm").addEventListener("submit", async (e) => {
 });
 
 $("proxyRows").addEventListener("click", async (e) => {
+  const refreshBtn = e.target.closest("[data-proxy-refresh]");
   const check = e.target.closest("[data-check]");
   const del = e.target.closest("[data-proxy-del]");
+  if (refreshBtn) {
+    refreshBtn.disabled = true;
+    refreshBtn.textContent = "刷新中…";
+    try {
+      const r = await api(`/proxies/${encodeURIComponent(refreshBtn.dataset.proxyRefresh)}/refresh-ip`, { method: "POST" });
+      const chk = r?.check;
+      if (chk && (chk.status === "ok" || chk.status === "slow")) {
+        const dupNote = exitIpUsageToastNote(chk.exit_ip_usage);
+        toast(`已刷新出口 IP：${chk.exit_ip} (${chk.latency_ms}ms)${dupNote}`);
+      } else {
+        toast("已发送刷新请求，请稍后复测出口 IP");
+      }
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      await refreshProxies();
+      await refresh({ silent: true });
+    }
+    return;
+  }
   if (check) {
     check.disabled = true; check.textContent = "检测中…";
     try {
@@ -502,9 +528,10 @@ async function loadDirectIp(channel) {
 }
 
 function resetInlineCustomProxyFields() {
-  for (const id of ["fProxyPaste", "fCustomHost", "fCustomPort", "fCustomUser", "fCustomPass", "fCustomProxyName"]) {
+  for (const id of ["fProxyPaste", "fCustomHost", "fCustomPort", "fCustomUser", "fCustomPass", "fCustomProxyName", "fCustomRefreshUrl"]) {
     if ($(id)) $(id).value = "";
   }
+  if ($("fCustomAutoRefresh")) $("fCustomAutoRefresh").checked = false;
   if ($("fCustomProto")) $("fCustomProto").value = "http";
   if ($("fProxyChannel")) $("fProxyChannel").value = "ipinfo";
   if ($("fCustomProxyResult")) {
@@ -721,6 +748,14 @@ function syncQuickProxyLayout() {
   $("qpDirectCard").hidden = !isDirect;
   $("qpSmartWrap").hidden = source !== "custom";
   $("qpCustomInputs").hidden = !(source === "custom" && type !== "direct");
+  if ($("qpRefreshUrlRow")) $("qpRefreshUrlRow").hidden = isDirect;
+  if (source === "pool" && $("qpPoolSelect").value) {
+    const pickedPx = (state.proxies || []).find((x) => x.id === $("qpPoolSelect").value);
+    if (pickedPx && $("qpRefreshUrl") && document.activeElement !== $("qpRefreshUrl")) {
+      $("qpRefreshUrl").value = pickedPx.refresh_url || "";
+      if ($("qpAutoRefresh")) $("qpAutoRefresh").checked = Boolean(pickedPx.auto_refresh);
+    }
+  }
   $("qpTestBtn").querySelector("span").textContent = isDirect ? "检测本机 IP" : "检测代理";
 }
 
@@ -1120,6 +1155,8 @@ function openQuickProxyModal(profileId, seqLabel = "") {
     $("qpUser").value = saved.username || "";
     $("qpPass").value = "";
     $("qpName").value = saved.name || "";
+    if ($("qpRefreshUrl")) $("qpRefreshUrl").value = saved.refresh_url || "";
+    if ($("qpAutoRefresh")) $("qpAutoRefresh").checked = Boolean(saved.auto_refresh);
   } else {
     $("qpSourceCustom").checked = true;
     $("qpType").value = "direct";
@@ -1128,6 +1165,8 @@ function openQuickProxyModal(profileId, seqLabel = "") {
     $("qpUser").value = "";
     $("qpPass").value = "";
     $("qpName").value = "";
+    if ($("qpRefreshUrl")) $("qpRefreshUrl").value = "";
+    if ($("qpAutoRefresh")) $("qpAutoRefresh").checked = false;
   }
   renderDirectIpHints();
   syncQuickProxyLayout();
@@ -1249,15 +1288,67 @@ $("qpTestBtn").onclick = async () => {
   }
 };
 
+$("qpTriggerRefreshBtn")?.addEventListener("click", async () => {
+  const btn = $("qpTriggerRefreshBtn");
+  const status = $("qpCheckStatus");
+  const refUrl = ($("qpRefreshUrl")?.value || "").trim();
+  const source = $("qpSourcePool").checked ? "pool" : "custom";
+  const pid = source === "pool" ? $("qpPoolSelect").value : "";
+  if (!refUrl) return toast("请先填写动态代理的刷新 URL", true);
+
+  btn.disabled = true;
+  btn.textContent = "刷新中…";
+  status.hidden = false;
+  status.className = "proxy-check-pill";
+  status.textContent = "正在请求刷新 URL 切换出口 IP…";
+  try {
+    if (pid) {
+      await api(`/proxies/${encodeURIComponent(pid)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ refresh_url: refUrl, auto_refresh: Boolean($("qpAutoRefresh")?.checked) }),
+      });
+      const qs = new URLSearchParams({ channel: $("qpChannel").value });
+      if (quickProxyProfileId) qs.set("exclude_profile_id", quickProxyProfileId);
+      const res = await api(`/proxies/${encodeURIComponent(pid)}/refresh-ip?${qs.toString()}`, { method: "POST" });
+      await refreshProxies();
+      if (res?.check) renderProbeResult(status, res.check, false);
+      else {
+        status.className = "proxy-check-pill ok";
+        status.textContent = "✓ 刷新 URL 请求成功，请点击「检测代理」核对新出口 IP";
+      }
+    } else {
+      await api("/proxies/refresh-url", { method: "POST", body: JSON.stringify({ refresh_url: refUrl }) });
+      status.className = "proxy-check-pill ok";
+      status.textContent = "✓ 刷新 URL 请求成功，正在自动检测新出口 IP…";
+      if ($("qpHost").value.trim() && $("qpPort").value) {
+        $("qpTestBtn").click();
+      }
+    }
+  } catch (err) {
+    status.className = "proxy-check-pill err";
+    status.textContent = err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "刷新 IP";
+  }
+});
+
 $("qpConfirmBtn").onclick = async () => {
   if (!quickProxyProfileId) return;
   const btn = $("qpConfirmBtn");
   const source = $("qpSourcePool").checked ? "pool" : "custom";
   const channel = $("qpChannel").value;
+  const refreshUrl = ($("qpRefreshUrl")?.value || "").trim();
+  const autoRefresh = Boolean($("qpAutoRefresh")?.checked);
   let body;
 
   if (source === "pool") {
-    body = { mode: "pool", proxy_id: $("qpPoolSelect").value || null, channel };
+    body = {
+      mode: "pool",
+      proxy_id: $("qpPoolSelect").value || null,
+      channel,
+      ...(($("qpPoolSelect").value) ? { refresh_url: refreshUrl, auto_refresh: autoRefresh } : {}),
+    };
   } else {
     if ($("qpType").value === "direct" && $("qpPasteText").value.trim()) {
       const parsed = await parseQuickProxyPaste($("qpPasteText").value);
@@ -1277,6 +1368,8 @@ $("qpConfirmBtn").onclick = async () => {
         port,
         username: $("qpUser").value.trim() || null,
         password: $("qpPass").value || null,
+        refresh_url: refreshUrl,
+        auto_refresh: autoRefresh,
         channel,
         auto_check: true,
       };

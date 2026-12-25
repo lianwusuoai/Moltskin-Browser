@@ -252,11 +252,12 @@ def _build_smart_name(label_hint: str, host: str, port: int, username: str | Non
     return f"{host}:{port}"[:80]
 
 
-def parse_proxy_text(text: str) -> dict[str, Any]:
+def parse_proxy_text(text: str, *, default_protocol: str = "http") -> dict[str, Any]:
     """Parse any user-pasted proxy string or `curl` snippet into normalized proxy fields."""
     if not isinstance(text, str) or not text.strip():
         raise ProxyParseError("请粘贴或输入代理内容")
 
+    norm_default_proto = _normalize_protocol(default_protocol, "http")
     cleaned = _clean_quotes(text)
     # Join shell backslash line continuations
     merged = re.sub(r"\\\s*\r?\n\s*", " ", cleaned).strip()
@@ -308,7 +309,7 @@ def parse_proxy_text(text: str) -> dict[str, Any]:
         if len(candidate_lines) >= 2:
             # Try last line as endpoint and first line as label (e.g. "美国\nisp.decodo.com:10001:u:p")
             try:
-                parsed = _parse_endpoint_token(candidate_lines[-1])
+                parsed = _parse_endpoint_token(candidate_lines[-1], norm_default_proto)
                 label_hint = candidate_lines[0]
             except ProxyParseError:
                 parsed = None
@@ -317,7 +318,7 @@ def parse_proxy_text(text: str) -> dict[str, Any]:
             # Support leading protocol word separated by space/comma/semicolon: `socks5 host port user pass`
             tokens = [t for t in re.split(r"[\s,;]+", line) if t]
             if len(tokens) == 1:
-                parsed = _parse_endpoint_token(tokens[0])
+                parsed = _parse_endpoint_token(tokens[0], norm_default_proto)
             elif len(tokens) >= 2 and tokens[0].lower() in ("http", "https", "socks5", "socks5h"):
                 proto = _normalize_protocol(tokens[0])
                 if len(tokens) == 2:
@@ -333,7 +334,7 @@ def parse_proxy_text(text: str) -> dict[str, Any]:
             elif len(tokens) in (2, 4):
                 # Could be `美国 http://u:p@host:port` OR `host port [user pass]`
                 try:
-                    parsed = _parse_endpoint_token(tokens[1])
+                    parsed = _parse_endpoint_token(tokens[1], norm_default_proto)
                     label_hint = tokens[0]
                 except ProxyParseError:
                     try:
@@ -345,10 +346,10 @@ def parse_proxy_text(text: str) -> dict[str, Any]:
                         raise ProxyParseError("代理端口必须在 1–65535 之间")
                     u = tokens[2] if len(tokens) == 4 else None
                     pw = tokens[3] if len(tokens) == 4 else None
-                    parsed = ("http", h, p, u, pw)
+                    parsed = (norm_default_proto, h, p, u, pw)
             else:
                 # Try last token as endpoint and preceding text as label: `美国 US isp.decodo.com:10001:u:p`
-                parsed = _parse_endpoint_token(tokens[-1])
+                parsed = _parse_endpoint_token(tokens[-1], norm_default_proto)
                 label_hint = " ".join(tokens[:-1])
 
     protocol, host, port, username, password = parsed
@@ -379,3 +380,32 @@ def parse_proxy_text(text: str) -> dict[str, Any]:
         "channel": channel,
         "sticky_ip_hint": sticky_ip,
     }
+
+
+def parse_proxy_lines(text: str, *, default_protocol: str = "http") -> list[dict[str, Any]]:
+    """Parse multi-line pasted proxy list (one proxy or curl command per line)."""
+    if not isinstance(text, str) or not text.strip():
+        raise ProxyParseError("请粘贴至少一条代理内容")
+    cleaned = _clean_quotes(text)
+    merged = re.sub(r"\\\s*\r?\n\s*", " ", cleaned)
+    items: list[dict[str, Any]] = []
+    pending_label = ""
+    for line_no, raw in enumerate(merged.splitlines(), start=1):
+        ln = raw.strip()
+        if not ln or ln.startswith("#"):
+            continue
+        # Allow a standalone short region header line before a curl/proxy line (e.g. "美国\ncurl ...")
+        if ":" not in ln and " " not in ln and len(ln) <= 24:
+            pending_label = ln
+            continue
+        chunk = f"{pending_label}\n{ln}" if pending_label else ln
+        pending_label = ""
+        try:
+            items.append(parse_proxy_text(chunk, default_protocol=default_protocol))
+        except ProxyParseError as exc:
+            raise ProxyParseError(f"第 {line_no} 行代理格式有误：{exc}") from exc
+    if pending_label:
+        raise ProxyParseError(f"代理文本末尾存在无法识别的行：{pending_label}")
+    if not items:
+        raise ProxyParseError("未识别到有效的代理行，请检查格式（支持 host:port:user:pass、URI 或 curl 命令）")
+    return items

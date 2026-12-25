@@ -264,6 +264,7 @@ async function loadSettings() {
     loadKernels();
     loadAgentSkills();
     loadBitbrowserCompatStatus();
+    loadAdspowerCompatStatus();
     loadNativeTranslateSettings();
   } catch (err) {
     toast(err.message, true);
@@ -1495,6 +1496,10 @@ function renderExtensions() {
         </label>
       </div>
       <div class="ext-desc" title="${esc(e.description || "")}">${esc(e.description || "本地解包 Chromium 扩展，分配窗口后在启动时自动加载。")}</div>
+      <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 9px;border-radius:7px;background:var(--panel-2);border:1px solid var(--border-soft);font-size:12px;cursor:pointer">
+        <span>新窗口默认启用</span>
+        <input type="checkbox" data-ext-automount="${esc(e.id)}" ${e.auto_mount ? "checked" : ""}>
+      </label>
       <div class="ext-card-foot">
         <div class="ext-mount-info">
           ${avatarsHtml}
@@ -1760,6 +1765,116 @@ if ($("bbCompatCopyPyBtn")) {
   };
 }
 
+function _renderAdspowerCompat(data) {
+  if (!data) return;
+  const enabled = Boolean(data.enabled);
+  const running = Boolean(data.running);
+  const port = Number(data.port || 50325);
+  const origin = window.location.origin || "http://127.0.0.1:8765";
+
+  if ($("apCompatEnabled")) $("apCompatEnabled").value = enabled ? "true" : "false";
+  if ($("apCompatEnabledSwitch")) $("apCompatEnabledSwitch").setAttribute("aria-checked", enabled ? "true" : "false");
+  if ($("apCompatPort")) $("apCompatPort").value = String(port);
+  if ($("apCompatAuthUrl")) $("apCompatAuthUrl").value = `${origin}/api/v1/compat/adspower`;
+  if ($("apCompatBridgeUrl")) $("apCompatBridgeUrl").value = `http://local.adspower.net:${port}`;
+
+  const pill = $("apCompatStatusPill");
+  if (pill) {
+    if (running) {
+      pill.textContent = `监听中 · 127.0.0.1:${port}`;
+      pill.classList.add("ok");
+    } else if (enabled && data.last_error) {
+      pill.textContent = "端口占用 / 启动失败";
+      pill.classList.remove("ok");
+    } else {
+      pill.textContent = "已关闭 · 仅鉴权路由可用";
+      pill.classList.remove("ok");
+    }
+  }
+  if ($("apCompatMsg") && data.last_error) {
+    $("apCompatMsg").textContent = data.last_error;
+  }
+}
+
+async function loadAdspowerCompatStatus() {
+  if (!$("adspowerCompatCard")) return;
+  try {
+    const data = await api("/compat/adspower/config-status");
+    _renderAdspowerCompat(data);
+  } catch { /* non-fatal */ }
+}
+
+if ($("apCompatSaveBtn")) {
+  $("apCompatSaveBtn").onclick = async () => {
+    const btn = $("apCompatSaveBtn");
+    const enabled = $("apCompatEnabled")?.value === "true";
+    const port = Number($("apCompatPort")?.value || 50325);
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+      return toast("兼容端口必须是 1024-65535 之间的整数", true);
+    }
+    btn.disabled = true;
+    btn.textContent = "保存中…";
+    try {
+      const data = await api("/compat/adspower/config", {
+        method: "PUT",
+        body: JSON.stringify({ enabled, port }),
+      });
+      _renderAdspowerCompat(data);
+      toast(data?.running
+        ? `已开启 AdsPower 兼容端口：http://127.0.0.1:${data.port}`
+        : "已关闭本地 50325 兼容端口（鉴权兼容路由仍可用）");
+    } catch (err) {
+      toast(err.message || "保存 AdsPower 兼容配置失败", true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "保存兼容配置";
+    }
+  };
+}
+
+if ($("apCompatCopyAuthBtn")) {
+  $("apCompatCopyAuthBtn").onclick = async () => {
+    try {
+      await navigator.clipboard.writeText($("apCompatAuthUrl")?.value || "");
+      toast("已复制鉴权兼容接口地址");
+    } catch { toast("复制失败", true); }
+  };
+}
+if ($("apCompatCopyBridgeBtn")) {
+  $("apCompatCopyBridgeBtn").onclick = async () => {
+    try {
+      await navigator.clipboard.writeText($("apCompatBridgeUrl")?.value || "");
+      toast("已复制 AdsPower 兼容端口地址");
+    } catch { toast("复制失败", true); }
+  };
+}
+if ($("apCompatCopyPyBtn")) {
+  $("apCompatCopyPyBtn").onclick = async () => {
+    const base = $("apCompatEnabled")?.value === "true"
+      ? ($("apCompatBridgeUrl")?.value || "http://local.adspower.net:50325")
+      : ($("apCompatAuthUrl")?.value || "http://127.0.0.1:8765/api/v1/compat/adspower");
+    const needsAuth = base.includes("/api/v1/compat/adspower");
+    const snippet = [
+      "import requests",
+      "from playwright.sync_api import sync_playwright",
+      "",
+      `BASE = "${base}"`,
+      needsAuth ? 'HEADERS = {"Authorization": "Bearer <YOUR_MOLTSKIN_TOKEN>"}' : "HEADERS = {}",
+      'res = requests.get(f"{BASE}/api/v1/browser/start", params={"user_id": "<PROFILE_ID_OR_EXTERNAL_ID>"}, headers=HEADERS).json()',
+      'assert res["code"] == 0, res',
+      'ws = res["data"]["ws"]["puppeteer"]',
+      "with sync_playwright() as p:",
+      "    browser = p.chromium.connect_over_cdp(ws)",
+      "    page = browser.contexts[0].pages[0]",
+      '    page.goto("https://example.com")',
+    ].join("\n");
+    try {
+      await navigator.clipboard.writeText(snippet);
+      toast("已复制 AdsPower Playwright 接入示例代码");
+    } catch { toast("复制失败", true); }
+  };
+}
+
 $("uploadExtBtn").onclick = () => $("extFile").click();
 $("emptyExtAdd").onclick = (e) => { e.stopPropagation(); $("extFile").click(); };
 if ($("extDropzone")) {
@@ -1861,6 +1976,21 @@ if ($("saveExtAssignBtn")) {
 }
 
 $("extGrid").addEventListener("change", async (e) => {
+  const autoToggle = e.target.closest("[data-ext-automount]");
+  if (autoToggle) {
+    try {
+      await api(`/extensions/${encodeURIComponent(autoToggle.dataset.extAutomount)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ auto_mount: autoToggle.checked }),
+      });
+      toast(autoToggle.checked ? "已开启：后续新建窗口将自动挂载此扩展" : "已关闭新窗口默认挂载");
+      await loadExtensions();
+    } catch (err) {
+      toast(err.message, true);
+      autoToggle.checked = !autoToggle.checked;
+    }
+    return;
+  }
   const toggle = e.target.closest("[data-ext-enable]");
   if (!toggle) return;
   try {

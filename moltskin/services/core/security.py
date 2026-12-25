@@ -340,6 +340,10 @@ def required_scope_for_request(method: str, path: str) -> str:
         or "/pages/cdp/" in path
         or path.endswith("/cdp")
         or path == "/api/v1/compat/bitbrowser/browser/open"
+        or path in (
+            "/api/v1/compat/adspower/api/v1/browser/start",
+            "/api/v1/compat/adspower/api/v1/browser/active",
+        )
     ):
         return "evaluate"
 
@@ -353,9 +357,14 @@ def required_scope_for_request(method: str, path: str) -> str:
     if path.startswith("/api/v1/kernels"):
         return "update"
 
-    # 8. Browser control, BitBrowser compat ops, social-ops, schedules, scraper, ai-web, ecommerce, proxies, groups
+    # 8. Browser control, BitBrowser/AdsPower compat ops, social-ops, schedules, scraper, ai-web, ecommerce, proxies, groups
     if path.startswith("/api/v1/compat/bitbrowser/"):
         if path == "/api/v1/compat/bitbrowser/config":
+            return "admin"
+        return "browser-control"
+
+    if path.startswith("/api/v1/compat/adspower/"):
+        if path == "/api/v1/compat/adspower/config":
             return "admin"
         return "browser-control"
 

@@ -7,10 +7,10 @@ import re
 import sqlite3
 from typing import Any, Literal
 
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from ..core import db, geoip, launcher, proxy_checker, proxy_parser, social_accounts
+from ..core import db, geoip, launcher, proxy_checker, proxy_parser, security, social_accounts
 from ..core.profile_helpers import get_profile_row, serialize_profile
 from ..core.proxy_settings import chromium_proxy_server, normalize_host
 from ..core.schemas import ProxyCreate, ProxyUpdate
@@ -48,8 +48,25 @@ class ProfileProxyAssignRequest(BaseModel):
     port: int | None = Field(default=None, ge=1, le=65535)
     username: str | None = None
     password: str | None = None
+    refresh_url: str | None = Field(default=None, max_length=2048)
+    auto_refresh: bool | None = None
     channel: Literal["ipinfo", "decodo", "ipapi", "ipify"] = "ipinfo"
     auto_check: bool = True
+
+
+class ProxyRefreshUrlRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    refresh_url: str = Field(min_length=1, max_length=2048)
+
+
+class BatchProxyAssignRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    profile_ids: list[str] = Field(min_length=1, max_length=2000)
+    mode: Literal["one_to_one", "shared", "direct"]
+    proxy_ids: list[str] | None = Field(default=None, max_length=2000)
+    proxy_id: str | None = Field(default=None, max_length=80)
+    proxy_text: str | None = Field(default=None, max_length=524288)
+    default_protocol: Literal["http", "https", "socks5"] = "http"
 
 
 def serialize_proxy(row: sqlite3.Row) -> dict[str, Any]:
@@ -83,6 +100,8 @@ def serialize_proxy(row: sqlite3.Row) -> dict[str, Any]:
         "ip_type_label": proxy_checker.IP_TYPE_LABELS.get(ip_type or "", "") if ip_type else None,
         "purity_score": purity_score,
         "usage_label": usage_label,
+        "refresh_url": (row["refresh_url"] if "refresh_url" in row_keys else "") or "",
+        "auto_refresh": bool(row["auto_refresh"]) if "auto_refresh" in row_keys else False,
         "status": row["status"],
         "last_checked_at": row["last_checked_at"],
         "created_at": row["created_at"],
@@ -131,6 +150,8 @@ def _upsert_custom_proxy(
     port: int,
     username: str | None,
     password: str | None,
+    refresh_url: str | None = None,
+    auto_refresh: bool | None = None,
 ) -> str:
     clean_proto = (protocol or "http").strip().lower()
     if clean_proto == "socks5h":
@@ -140,6 +161,11 @@ def _upsert_custom_proxy(
         chromium_proxy_server({"protocol": clean_proto, "host": clean_host, "port": int(port)})
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "INVALID_CHROMIUM_PROXY", "message": str(exc)}) from exc
+
+    try:
+        clean_refresh_url = proxy_checker.validate_refresh_url(refresh_url) if refresh_url is not None else None
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_REFRESH_URL", "message": str(exc)}) from exc
 
     clean_user = (username or "").strip() or None
     clean_pass = password if password else None
@@ -159,17 +185,42 @@ def _upsert_custom_proxy(
         except ValueError:
             row_pass = None
         if row_user == clean_user and row_pass == clean_pass:
+            updates: list[str] = []
+            params: list[Any] = []
             if name and name.strip() and row["name"] == f"{clean_host}:{port}":
-                conn.execute("UPDATE proxies SET name=?, updated_at=? WHERE id=?", (name.strip()[:80], db.now(), row["id"]))
+                updates.append("name=?")
+                params.append(name.strip()[:80])
+            if clean_refresh_url is not None:
+                updates.append("refresh_url=?")
+                params.append(clean_refresh_url)
+            if auto_refresh is not None:
+                updates.append("auto_refresh=?")
+                params.append(int(bool(auto_refresh)))
+            if updates:
+                updates.append("updated_at=?")
+                params.append(db.now())
+                conn.execute(f"UPDATE proxies SET {', '.join(updates)} WHERE id=?", (*params, row["id"]))
             return row["id"]
 
     proxy_id = new_id("px")
     ts = db.now()
     final_name = (name or "").strip()[:80] or proxy_parser._build_smart_name("", clean_host, int(port), clean_user)
     conn.execute(
-        "INSERT INTO proxies(id, name, protocol, host, port, username, password, status, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, 'unchecked', ?, ?)",
-        (proxy_id, final_name, clean_proto, clean_host, int(port), clean_user, encrypt(clean_pass), ts, ts),
+        "INSERT INTO proxies(id, name, protocol, host, port, username, password, refresh_url, auto_refresh, status, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'unchecked', ?, ?)",
+        (
+            proxy_id,
+            final_name,
+            clean_proto,
+            clean_host,
+            int(port),
+            clean_user,
+            encrypt(clean_pass),
+            clean_refresh_url or "",
+            int(bool(auto_refresh)),
+            ts,
+            ts,
+        ),
     )
     return proxy_id
 
@@ -193,17 +244,21 @@ def list_proxies():
 def create_proxy(payload: ProxyCreate):
     if payload.protocol not in ("http", "https", "socks5"):
         raise HTTPException(422, detail={"code": "INVALID_PROXY", "message": "协议必须是 http/https/socks5"})
+    try:
+        clean_refresh_url = proxy_checker.validate_refresh_url(payload.refresh_url)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_REFRESH_URL", "message": str(exc)}) from exc
     proxy_id = new_id("px")
     ts = db.now()
     with db.session() as conn:
         conn.execute(
-            "INSERT INTO proxies(id, name, protocol, host, port, username, password, "
-            "status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'unchecked', ?, ?)",
+            "INSERT INTO proxies(id, name, protocol, host, port, username, password, refresh_url, auto_refresh, "
+            "status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'unchecked', ?, ?)",
             (proxy_id, payload.name, payload.protocol, payload.host, payload.port,
-             payload.username, encrypt(payload.password), ts, ts),
+             payload.username, encrypt(payload.password), clean_refresh_url, int(bool(payload.auto_refresh)), ts, ts),
         )
     db.log("proxy.create", proxy_id, {"name": payload.name})
-    return {"data": {"id": proxy_id, "name": payload.name, "status": "unchecked"}}
+    return {"data": {"id": proxy_id, "name": payload.name, "status": "unchecked", "refresh_url": clean_refresh_url, "auto_refresh": bool(payload.auto_refresh)}}
 
 
 @router.post("/api/v1/proxies/bulk")
@@ -256,12 +311,17 @@ def bulk_create_proxies(payload: Any = Body(default=None)):
 @router.patch("/api/v1/proxies/{proxy_id}")
 def update_proxy(proxy_id: str, payload: ProxyUpdate):
     fields = payload.model_dump(exclude_unset=True)
+    if "refresh_url" in fields:
+        try:
+            fields["refresh_url"] = proxy_checker.validate_refresh_url(fields["refresh_url"])
+        except ValueError as exc:
+            raise HTTPException(422, detail={"code": "INVALID_REFRESH_URL", "message": str(exc)}) from exc
+    if "auto_refresh" in fields:
+        fields["auto_refresh"] = int(bool(fields["auto_refresh"]))
     if "password" in fields:
         fields["password"] = encrypt(fields["password"])
     if fields:
         fields["updated_at"] = db.now()
-        fields["status"] = "unchecked"
-        assignments = ", ".join(f"{k}=?" for k in fields)
         with db.session() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM proxies WHERE id=?", (proxy_id,)).fetchone()
@@ -269,16 +329,19 @@ def update_proxy(proxy_id: str, payload: ProxyUpdate):
                 raise HTTPException(404, detail={"code": "PROXY_NOT_FOUND", "message": "代理不存在"})
             endpoint_changed = any(k in fields and fields[k] != row[k] for k in
                                    ("host", "port", "protocol", "username", "password"))
-            if endpoint_changed and _chromium_proxy_in_use(conn, proxy_id):
-                try:
-                    chromium_proxy_server({**dict(row), **fields})
-                except ValueError as exc:
-                    raise HTTPException(422, detail={"code": "INVALID_CHROMIUM_PROXY", "message": str(exc)}) from exc
-                if conn.execute(
-                    "SELECT 1 FROM profiles WHERE proxy_id=? AND status='running'",
-                    (proxy_id,),
-                ).fetchone():
-                    raise HTTPException(409, detail={"code": "PROFILE_RUNNING", "message": "请先关闭使用此代理的浏览器窗口"})
+            if endpoint_changed:
+                fields["status"] = "unchecked"
+                if _chromium_proxy_in_use(conn, proxy_id):
+                    try:
+                        chromium_proxy_server({**dict(row), **fields})
+                    except ValueError as exc:
+                        raise HTTPException(422, detail={"code": "INVALID_CHROMIUM_PROXY", "message": str(exc)}) from exc
+                    if conn.execute(
+                        "SELECT 1 FROM profiles WHERE proxy_id=? AND status='running'",
+                        (proxy_id,),
+                    ).fetchone():
+                        raise HTTPException(409, detail={"code": "PROFILE_RUNNING", "message": "请先关闭使用此代理的浏览器窗口"})
+            assignments = ", ".join(f"{k}=?" for k in fields)
             conn.execute(f"UPDATE proxies SET {assignments} WHERE id=?", (*fields.values(), proxy_id))
     return {"data": {"id": proxy_id}}
 
@@ -378,6 +441,46 @@ def check_proxy(proxy_id: str, channel: str | None = None, exclude_profile_id: s
     )
     db.log("proxy.check", proxy_id, {"status": result["status"]})
     return {"data": result}
+
+
+@router.post("/api/v1/proxies/{proxy_id}/refresh-ip")
+def refresh_proxy_exit_ip(
+    proxy_id: str,
+    recheck: bool = True,
+    channel: str | None = None,
+    exclude_profile_id: str | None = None,
+):
+    with db.session() as conn:
+        row = conn.execute("SELECT * FROM proxies WHERE id=?", (proxy_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, detail={"code": "PROXY_NOT_FOUND", "message": "代理不存在"})
+    ref_url = (row["refresh_url"] if "refresh_url" in row.keys() else "") or ""
+    if not ref_url.strip():
+        raise HTTPException(422, detail={"code": "MISSING_REFRESH_URL", "message": "该代理尚未配置刷新 URL"})
+    try:
+        ref_res = proxy_checker.trigger_proxy_refresh(ref_url)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "PROXY_REFRESH_FAILED", "message": str(exc)}) from exc
+
+    check_res: dict[str, Any] | None = None
+    if recheck:
+        check_res = proxy_checker.check_and_save(dict(row), channel=channel)
+        check_res = _attach_exit_ip_usage(
+            check_res,
+            exclude_profile_id=exclude_profile_id,
+            exclude_proxy_id=proxy_id,
+        )
+    db.log("proxy.refresh_ip", proxy_id, {"recheck": recheck, "exit_ip": check_res.get("exit_ip") if check_res else None})
+    return {"data": {"refresh": ref_res, "check": check_res}}
+
+
+@router.post("/api/v1/proxies/refresh-url")
+def trigger_adhoc_refresh_url(payload: ProxyRefreshUrlRequest):
+    try:
+        ref_res = proxy_checker.trigger_proxy_refresh(payload.refresh_url)
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "PROXY_REFRESH_FAILED", "message": str(exc)}) from exc
+    return {"data": ref_res}
 
 
 @router.post("/api/v1/proxies/parse")
@@ -490,6 +593,21 @@ def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest):
                     chromium_proxy_server(px)
                 except ValueError as exc:
                     raise HTTPException(422, detail={"code": "INVALID_CHROMIUM_PROXY", "message": str(exc)}) from exc
+                if payload.refresh_url is not None or payload.auto_refresh is not None:
+                    upd_parts: list[str] = []
+                    upd_vals: list[Any] = []
+                    if payload.refresh_url is not None:
+                        try:
+                            upd_parts.append("refresh_url=?")
+                            upd_vals.append(proxy_checker.validate_refresh_url(payload.refresh_url))
+                        except ValueError as exc:
+                            raise HTTPException(422, detail={"code": "INVALID_REFRESH_URL", "message": str(exc)}) from exc
+                    if payload.auto_refresh is not None:
+                        upd_parts.append("auto_refresh=?")
+                        upd_vals.append(int(bool(payload.auto_refresh)))
+                    upd_parts.append("updated_at=?")
+                    upd_vals.append(db.now())
+                    conn.execute(f"UPDATE proxies SET {', '.join(upd_parts)} WHERE id=?", (*upd_vals, payload.proxy_id))
                 target_proxy_id = payload.proxy_id
         else:
             if payload.text and payload.text.strip() and not payload.host:
@@ -505,6 +623,8 @@ def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest):
                     port=parsed["port"],
                     username=parsed["username"],
                     password=parsed["password"],
+                    refresh_url=payload.refresh_url,
+                    auto_refresh=payload.auto_refresh,
                 )
             else:
                 if not payload.host or not payload.port:
@@ -517,6 +637,8 @@ def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest):
                     port=int(payload.port),
                     username=payload.username,
                     password=payload.password,
+                    refresh_url=payload.refresh_url,
+                    auto_refresh=payload.auto_refresh,
                 )
 
         conn.execute(
@@ -538,6 +660,161 @@ def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest):
     db.log("profile.proxy_assign", profile_id, {"mode": payload.mode, "proxy_id": target_proxy_id})
     updated = get_profile_row(profile_id)
     return {"data": {"profile": serialize_profile(updated), "check": check_res}}
+
+
+@router.post("/api/v1/profiles/batch-proxy")
+def batch_assign_profile_proxies(payload: BatchProxyAssignRequest, request: Request):
+    """Batch bind or unbind proxies across selected profiles with running-window & anti-reuse guards."""
+    clean_pids = [pid for pid in dict.fromkeys(str(x).strip() for x in payload.profile_ids) if pid]
+    if not clean_pids:
+        raise HTTPException(422, detail={"code": "EMPTY_PROFILES", "message": "请先勾选至少一个浏览器环境"})
+    ok_acl, acl_code, acl_msg = security.check_profile_acl(getattr(request.state, "auth", None), clean_pids)
+    if not ok_acl:
+        raise HTTPException(403, detail={"code": acl_code, "message": acl_msg, "required_scope": "profile-acl"})
+
+    parsed_lines: list[dict[str, Any]] = []
+    if payload.mode == "one_to_one":
+        if payload.proxy_text and payload.proxy_text.strip():
+            try:
+                parsed_lines = proxy_parser.parse_proxy_lines(
+                    payload.proxy_text, default_protocol=payload.default_protocol
+                )
+            except proxy_parser.ProxyParseError as exc:
+                raise HTTPException(422, detail={"code": "INVALID_PROXY_TEXT", "message": str(exc)}) from exc
+        elif not payload.proxy_ids:
+            raise HTTPException(
+                422,
+                detail={"code": "MISSING_PROXIES", "message": "一对一分配请粘贴代理列表或从代理池勾选至少一条代理"},
+            )
+    elif payload.mode == "shared":
+        if payload.proxy_text and payload.proxy_text.strip() and not payload.proxy_id:
+            try:
+                parsed_lines = [
+                    proxy_parser.parse_proxy_text(payload.proxy_text, default_protocol=payload.default_protocol)
+                ]
+            except proxy_parser.ProxyParseError as exc:
+                raise HTTPException(422, detail={"code": "INVALID_PROXY_TEXT", "message": str(exc)}) from exc
+        elif not payload.proxy_id:
+            raise HTTPException(
+                422,
+                detail={"code": "MISSING_PROXY", "message": "请选择或粘贴要共用的目标代理"},
+            )
+
+    results: list[dict[str, Any]] = []
+    updated_count = 0
+    skipped_running = 0
+    skipped_unassigned = 0
+    missing_profiles = 0
+    assigned_proxy_ids: list[str] = []
+
+    with db.session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if payload.mode == "one_to_one":
+            if parsed_lines:
+                for item in parsed_lines:
+                    px_id = _upsert_custom_proxy(
+                        conn,
+                        name=item["name"],
+                        protocol=item["protocol"],
+                        host=item["host"],
+                        port=int(item["port"]),
+                        username=item["username"],
+                        password=item["password"],
+                    )
+                    assigned_proxy_ids.append(px_id)
+            else:
+                for raw_px_id in dict.fromkeys(str(x).strip() for x in (payload.proxy_ids or []) if str(x).strip()):
+                    px_row = conn.execute("SELECT * FROM proxies WHERE id=?", (raw_px_id,)).fetchone()
+                    if px_row is None:
+                        raise HTTPException(422, detail={"code": "INVALID_PROXY", "message": f"所选代理不存在：{raw_px_id}"})
+                    try:
+                        chromium_proxy_server(px_row)
+                    except ValueError as exc:
+                        raise HTTPException(422, detail={"code": "INVALID_CHROMIUM_PROXY", "message": str(exc)}) from exc
+                    assigned_proxy_ids.append(raw_px_id)
+        elif payload.mode == "shared":
+            if parsed_lines:
+                item = parsed_lines[0]
+                shared_px_id = _upsert_custom_proxy(
+                    conn,
+                    name=item["name"],
+                    protocol=item["protocol"],
+                    host=item["host"],
+                    port=int(item["port"]),
+                    username=item["username"],
+                    password=item["password"],
+                )
+            else:
+                shared_px_id = str(payload.proxy_id or "").strip()
+                px_row = conn.execute("SELECT * FROM proxies WHERE id=?", (shared_px_id,)).fetchone()
+                if px_row is None:
+                    raise HTTPException(422, detail={"code": "INVALID_PROXY", "message": "所选代理不存在"})
+                try:
+                    chromium_proxy_server(px_row)
+                except ValueError as exc:
+                    raise HTTPException(422, detail={"code": "INVALID_CHROMIUM_PROXY", "message": str(exc)}) from exc
+            assigned_proxy_ids = [shared_px_id]
+
+        ts = db.now()
+        proxy_cursor = 0
+        for pid in clean_pids:
+            prof = conn.execute("SELECT id, name, status FROM profiles WHERE id=?", (pid,)).fetchone()
+            if prof is None:
+                missing_profiles += 1
+                results.append({"id": pid, "ok": False, "status": "not_found", "message": "环境不存在"})
+                continue
+            if prof["status"] in ("running", "starting") or launcher._active_session(conn, pid):
+                skipped_running += 1
+                results.append({"id": pid, "ok": False, "status": "skipped_running", "message": "环境正在运行，已自动跳过"})
+                continue
+
+            if payload.mode == "direct":
+                target_px: str | None = None
+            elif payload.mode == "shared":
+                target_px = assigned_proxy_ids[0]
+            else:
+                if proxy_cursor >= len(assigned_proxy_ids):
+                    skipped_unassigned += 1
+                    results.append({
+                        "id": pid,
+                        "ok": False,
+                        "status": "skipped_no_proxy",
+                        "message": "提供的代理数量不足，为防关联保持原代理未修改",
+                    })
+                    continue
+                target_px = assigned_proxy_ids[proxy_cursor]
+                proxy_cursor += 1
+
+            conn.execute(
+                "UPDATE profiles SET proxy_id=?, updated_at=? WHERE id=?",
+                (target_px, ts, pid),
+            )
+            updated_count += 1
+            results.append({"id": pid, "ok": True, "status": "updated", "proxy_id": target_px})
+
+    db.log(
+        "profile.batch_proxy",
+        None,
+        {
+            "mode": payload.mode,
+            "selected": len(clean_pids),
+            "updated": updated_count,
+            "skipped_running": skipped_running,
+            "skipped_unassigned": skipped_unassigned,
+        },
+    )
+    return {
+        "data": {
+            "mode": payload.mode,
+            "total_selected": len(clean_pids),
+            "updated": updated_count,
+            "skipped_running": skipped_running,
+            "skipped_unassigned": skipped_unassigned,
+            "missing_profiles": missing_profiles,
+            "proxy_pool_count": len(assigned_proxy_ids),
+            "results": results,
+        }
+    }
 
 
 @router.post("/api/v1/profiles/{profile_id}/align-proxy")

@@ -69,6 +69,8 @@ CREATE TABLE IF NOT EXISTS proxies (
   ip_type         TEXT,
   purity_score    INTEGER,
   usage_label     TEXT,
+  refresh_url     TEXT NOT NULL DEFAULT '',
+  auto_refresh    INTEGER NOT NULL DEFAULT 0 CHECK (auto_refresh IN (0,1)),
   status          TEXT NOT NULL DEFAULT 'unchecked',
   last_checked_at TEXT,
   created_at      TEXT NOT NULL,
@@ -241,6 +243,7 @@ CREATE TABLE IF NOT EXISTS extensions (
   filename    TEXT NOT NULL DEFAULT '',
   size        INTEGER NOT NULL DEFAULT 0,
   enabled     INTEGER NOT NULL DEFAULT 1,
+  auto_mount  INTEGER NOT NULL DEFAULT 0 CHECK (auto_mount IN (0,1)),
   created_at  TEXT NOT NULL
 );
 
@@ -2225,9 +2228,17 @@ def _migrate(conn: sqlite3.Connection) -> None:
         ("ip_type", "TEXT"),
         ("purity_score", "INTEGER"),
         ("usage_label", "TEXT"),
+        ("refresh_url", "TEXT NOT NULL DEFAULT ''"),
+        ("auto_refresh", "INTEGER NOT NULL DEFAULT 0 CHECK (auto_refresh IN (0,1))"),
     ):
         if proxy_columns and name not in proxy_columns:
             conn.execute(f"ALTER TABLE proxies ADD COLUMN {name} {ddl}")
+
+    ext_columns = {row["name"] for row in conn.execute("PRAGMA table_info(extensions)")}
+    if ext_columns and "auto_mount" not in ext_columns:
+        conn.execute(
+            "ALTER TABLE extensions ADD COLUMN auto_mount INTEGER NOT NULL DEFAULT 0 CHECK (auto_mount IN (0,1))"
+        )
 
     thread_columns = {row["name"] for row in conn.execute("PRAGMA table_info(agent_threads)")}
     for name, ddl in (
@@ -2639,3 +2650,18 @@ def available_profile_name(conn: sqlite3.Connection, base: str, suffix: str = ""
         if not conn.execute("SELECT 1 FROM profiles WHERE name=?", (name,)).fetchone():
             return name
         index += 1
+
+
+def mount_default_extensions(conn: sqlite3.Connection, profile_id: str) -> int:
+    """Auto-bind enabled ``auto_mount=1`` extensions onto a newly created profile."""
+    from . import default_browser
+
+    pid = str(profile_id or "").strip()
+    if not pid or pid == default_browser.DEFAULT_BROWSER_ID:
+        return 0
+    cur = conn.execute(
+        "INSERT OR IGNORE INTO profile_extensions(profile_id, ext_id) "
+        "SELECT ?, id FROM extensions WHERE enabled = 1 AND COALESCE(auto_mount, 0) = 1",
+        (pid,),
+    )
+    return int(cur.rowcount or 0)

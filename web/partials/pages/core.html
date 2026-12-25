@@ -94,9 +94,8 @@
           <button class="btn small" id="batchDailyUncheckBtn" data-batch="daily-uncheck" hidden>取消今日完成</button>
           <button class="btn small" data-batch="launch"><svg class="i"><use href="#i-play"/></svg>打开</button>
           <button class="btn small" data-batch="stop"><svg class="i"><use href="#i-stop"/></svg>关闭</button>
-          <button class="btn small" data-batch="warmup"><svg class="i"><use href="#i-cookie"/></svg>自动养号</button>
-          <button class="btn small" data-batch="move">设置所属模块</button>
-          <button class="btn small" data-batch="export">导出</button>
+          <button class="btn small" data-batch="batch-proxy"><svg class="i"><use href="#i-globe"/></svg>批量换代理</button>
+          <button class="btn small" id="batchMoreBtn" type="button" aria-haspopup="menu">更多批量 ▾</button>
           <button class="btn small" data-batch="trash"><svg class="i"><use href="#i-trash"/></svg>移入回收站</button>
           <button class="btn small ghost" data-batch="clear">取消选择</button>
         </div>
@@ -189,6 +188,16 @@
           <div class="field"><label for="pPort">端口</label><input class="input" id="pPort" type="number" min="1" max="65535" placeholder="10001" required></div>
           <div class="field"><label for="pUser">用户名</label><input class="input" id="pUser" placeholder="可选"></div>
           <div class="field"><label for="pPass">密码</label><input class="input" id="pPass" type="password" autocomplete="new-password" placeholder="可选"></div>
+          <div class="field" style="grid-column:1/-1">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <label for="pRefreshUrl">刷新 URL（动态代理一键换出口 IP 链接，可选）</label>
+              <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:400;cursor:pointer">
+                <input type="checkbox" id="pAutoRefresh">
+                <span>每次打开窗口前自动请求刷新</span>
+              </label>
+            </div>
+            <input class="input mono" id="pRefreshUrl" dir="ltr" spellcheck="false" placeholder="https://api.proxy-provider.com/rotate?key=...">
+          </div>
           <div class="proxy-check-pill" id="pTestResult" style="grid-column:1/-1" hidden></div>
           <div class="actions">
             <button class="btn small" type="button" id="pTestInlineBtn" style="margin-right:auto"><svg class="i" aria-hidden="true"><use href="#i-bolt"/></svg>先测连通</button>

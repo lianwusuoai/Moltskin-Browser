@@ -1052,6 +1052,57 @@
               </div>
             </div>
           </div>
+
+          <div class="panel" data-st-cat="ai" id="adspowerCompatCard">
+            <div class="panel-head st-panel-head" style="flex-wrap:wrap;gap:8px">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <span>AdsPower Local API 兼容模式</span>
+                <span class="st-panel-sub">兼容 AdsPower Python / Playwright / Selenium / Puppeteer 现有脚本</span>
+              </div>
+              <span class="agent-pill" id="apCompatStatusPill" style="font-weight:500;white-space:nowrap">仅鉴权路由可用</span>
+            </div>
+            <div class="panel-body">
+              <div class="ts-wrap">
+                <div class="st-row" style="padding-top:0">
+                  <div class="st-row-info">
+                    <span class="st-row-label">启用经典 50325 免改脚本兼容端口（默认关闭）</span>
+                    <span class="st-row-desc">仅绑定本机回环 127.0.0.1（同时支持 local.adspower.net），拦截网页跨站访问</span>
+                  </div>
+                  <select class="st-sr-select" id="apCompatEnabled" tabindex="-1"><option value="false">关闭</option><option value="true">开启</option></select>
+                  <button type="button" class="st-switch" id="apCompatEnabledSwitch" role="switch" aria-checked="false" data-bind-select="apCompatEnabled" aria-label="启用经典 50325 兼容端口"></button>
+                </div>
+
+                <div class="ai-cfg-box">
+                  <div class="ai-cfg-field">
+                    <label class="ai-cfg-label" for="apCompatPort">本地兼容端口（127.0.0.1）</label>
+                    <input class="input mono" id="apCompatPort" type="number" min="1024" max="65535" value="50325" dir="ltr">
+                  </div>
+                  <div class="ai-cfg-field">
+                    <label class="ai-cfg-label" for="apCompatAuthUrl">鉴权兼容接口（推荐 · 始终可用）</label>
+                    <div style="display:flex;gap:6px;align-items:center">
+                      <input class="input mono" id="apCompatAuthUrl" readonly dir="ltr" value="http://127.0.0.1:8765/api/v1/compat/adspower" style="font-size:12px;flex:1;min-width:0">
+                      <button class="btn small" type="button" id="apCompatCopyAuthBtn">复制</button>
+                    </div>
+                  </div>
+                  <div class="ai-cfg-field full">
+                    <label class="ai-cfg-label" for="apCompatBridgeUrl">经典 AdsPower 兼容地址（需开启上方开关）</label>
+                    <div style="display:flex;gap:6px;align-items:center">
+                      <input class="input mono" id="apCompatBridgeUrl" readonly dir="ltr" value="http://local.adspower.net:50325" style="font-size:12px;flex:1;min-width:0">
+                      <button class="btn small" type="button" id="apCompatCopyBridgeBtn">复制</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="ai-cfg-foot" style="align-items:flex-start">
+                  <span class="hint" id="apCompatMsg" role="status" style="flex:1 1 220px;min-width:0;overflow-wrap:anywhere;word-break:break-word;line-height:1.55">支持 <code>/api/v1/browser/start</code>、<code>/stop</code>、<code>/active</code>、<code>/api/v1/user/list</code>、<code>/create</code>、<code>/update</code>、<code>/delete</code>、<code>/group/list</code> 与 <code>/status</code></span>
+                  <div class="ai-cfg-foot-btns" style="flex-shrink:0">
+                    <button class="btn small" type="button" id="apCompatCopyPyBtn">复制 Playwright 接入示例</button>
+                    <button class="btn small primary" type="button" id="apCompatSaveBtn">保存兼容配置</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </section>

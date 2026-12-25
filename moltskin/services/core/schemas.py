@@ -150,6 +150,8 @@ class ProxyCreate(BaseModel):
     port: int = Field(gt=0, lt=65536)
     username: str | None = None
     password: str | None = None
+    refresh_url: str = Field(default="", max_length=2048)
+    auto_refresh: bool = False
 
 
 class ProxyUpdate(BaseModel):
@@ -159,6 +161,8 @@ class ProxyUpdate(BaseModel):
     port: int | None = None
     username: str | None = None
     password: str | None = None
+    refresh_url: str | None = Field(default=None, max_length=2048)
+    auto_refresh: bool | None = None
 
 
 class GroupCreate(BaseModel):
@@ -182,6 +186,9 @@ class JobBatchRequest(BaseModel):
 class BatchRequest(JobBatchRequest):
     module: str | None = None
     modules: list[str] | None = None
+    tag_mode: Literal["replace", "append", "clear"] = "replace"
+    startup_page: StartupPage | None = None
+    startup_urls: Annotated[list[str], AfterValidator(config.validate_startup_urls)] | None = None
 
 
 class ProfileReorderRequest(BaseModel):
