@@ -60,7 +60,7 @@
 | 对比维度 | **Moltskin（`MIT` 开源）** | 常见闭源商业指纹浏览器 | 原生 Playwright / Puppeteer / Chrome |
 | :--- | :---: | :---: | :---: |
 | **源码可审计与本地隐私** | 全量 MIT 源码 + 本地 SQLite WAL + 系统 Keychain/DPAPI | 闭源客户端；多依赖云端账号与同步服务 | 自动化库开源，缺少多环境隔离/凭证库/代理池 |
-| **内核级防关联能力** | Chromium `159.0.8154.113` 10 组正交 C++ 补丁（`39/39` 项探针可自验） | 闭源魔改内核或 JS 注入（外部无法审计） | 原生 Chrome（存在 `webdriver`、`Runtime.enable`、字体/WebGL 暴露） |
+| **内核级防关联能力** | Chromium `159.0.8154.113` 10 组正交 C++ 补丁（`40/40` 项探针可自验） | 闭源魔改内核或 JS 注入（外部无法审计） | 原生 Chrome（存在 `webdriver`、`Runtime.enable`、字体/WebGL 暴露） |
 | **硬件池多样性与字体差异** | `28,927` 套双系统自洽硬件池（`1,863` 纯 macOS 元组）+ `300+` 出厂字体差异化 | 随厂商而异，常见预设重复或字体集偏少 | 多标签共用同一宿主机真实硬件与字体指纹 |
 | **AI Agent 与 MCP 原生集成** | 内置 `71` 个 MCP 工具、`moltskin-browser` CLI 与 `auto` 快慢双模 | 以传统 RPA / REST 为主，缺少零 `Runtime.enable` MCP 底座 | 需自行拼装隐身插件与拟人输入算法 |
 | **授权与使用成本** | **永久免费 · MIT 开源**（本地不限窗口数量） | 按环境数 / 坐席数按月订阅付费 | 免费自动化库 |
@@ -112,7 +112,7 @@ uv pip install --python .venv/bin/python -e . --no-deps   # 注册 moltskin、mo
 
 ## 实测效果与功能演示
 
-### 内核级指纹隔离（10 组 C++ 补丁 · `39/39` 项原生探针）
+### 内核级指纹隔离（10 组 C++ 补丁 · `40/40` 项原生探针）
 
 macOS 同宿主画像在 Chromium `159.0.8154.59` 下的公开检测站实测（完整补丁拆解见 [chromium/README.md](chromium-README.zh-CN.md) 与 [指纹覆盖清单](fingerprint-coverage.zh-CN.md)，可在本机运行 `python3 scripts/verify_moltskin.py` 独立复现）：
 
@@ -212,7 +212,7 @@ command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 | **全量基准跑分套件** | Speedometer 3.1（`32.90`）、MotionMark（`6,081`）、JetStream（`438.8`）、20 项指纹表面（`20/20`）与拟人遥测（`6/6`） | [docs/BENCHMARKS.md](../BENCHMARKS.md) |
 | **Agent 操控对比（vs `ego-lite`）** | 25 轮表单链路测速（`119–152 ms` / 异步 `284–328 ms`）与 10 题对抗式跨域盲测 | [docs/AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md](../AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md) |
 | **公开指纹检测站报告** | BrowserScan（`100%`）、CreepJS（`0% headless / 0% stealth`）及可复现测试日志 | [docs/fingerprint-verification-report.md](../fingerprint-verification-report.md) |
-| **Chromium `159` 内核补丁** | 10 组正交 C++ 补丁（`0001`–`0010`）、`39/39` 项能力覆盖、编译脚本与上游跟进 SLA | [chromium/README.md](chromium-README.zh-CN.md) · [指纹覆盖](fingerprint-coverage.zh-CN.md) · [SLA](../../chromium/UPSTREAM_SLA.md) |
+| **Chromium `159` 内核补丁** | 10 组正交 C++ 补丁（`0001`–`0010`）、`40/40` 项能力覆盖、编译脚本与上游跟进 SLA | [chromium/README.md](chromium-README.zh-CN.md) · [指纹覆盖](fingerprint-coverage.zh-CN.md) · [SLA](../../chromium/UPSTREAM_SLA.md) |
 | **架构、插件、API 与安全** | 三层架构解耦（`23 个模块化业务域 FastAPI APIRouter`）、Open-Core 插件加载、REST API 与安全边界 | [docs/ARCHITECTURE.md](../ARCHITECTURE.md) · [API](../API.md) · [CLI](cli-reference.zh-CN.md) · [SECURITY.md](../../SECURITY.md) |
 
 ---

@@ -5579,7 +5579,15 @@
     "自动复用本机（DRM 按需）": "Yereli otomatik kullan (DRM gerektiğinde)",
     "当前状态：已关闭（推荐，避免风控检测）": "Durum: Kapalı (anti-detect uyarılarını önlemek için önerilir)",
     "保留表格旧 UA（默认跟随当前内核）": "Tablodaki eski UA'yı koru (varsayılan: mevcut çekirdek)",
-    "外部编号 / 幂等键 (id / user_id / acc_id)": "Harici ID / İdempotentlik Anahtarı (id / user_id / acc_id)"
+    "外部编号 / 幂等键 (id / user_id / acc_id)": "Harici ID / İdempotentlik Anahtarı (id / user_id / acc_id)",
+    "仅暴露系统出厂语音（精简宿主语音）": "Yalnızca fabrika sistem sesleri (ek sesleri gizle)",
+    "关闭此窗口后可修改语音列表策略。": "Ses listesi ilkesini değiştirmek için bu pencereyi kapatın.",
+    "当前内核暂不支持出厂语音精简，请更新至 v118+ 内核后使用。": "Mevcut çekirdek fabrika seslerini desteklemiyor; v118+ çekirdeğine güncelleyin.",
+    "默认关闭（保留同系统原生语音）。开启后同系统 macOS/Windows 仅暴露出厂标准语音与 Chrome 云端语音，隐藏本机额外安装的语音包。": "Varsayılan kapalı (yerel sesleri korur). Açıldığında macOS/Windows fabrika sesleri ve Chrome bulut sesleri dışındaki ek ses paketlerini gizler.",
+    "原目录已被替换，仅删除回收站记录？": "Orijinal klasör değiştirilmiş — yalnızca geri dönüşüm kaydı silinsin mi?",
+    "仅删除记录（保留文件）": "Yalnızca kaydı sil (dosyaları koru)",
+    "部分原目录已被替换，仅清理这些记录？": "Bazı klasörler değiştirilmiş — yalnızca bu kayıtlar temizlensin mi?",
+    "仅清理记录（保留文件）": "Yalnızca kayıtları temizle (dosyaları koru)"
   },
   "tpl": [
     [

@@ -5582,7 +5582,15 @@
     "自动复用本机（DRM 按需）": "Auto-reuse local (DRM on demand)",
     "当前状态：已关闭（推荐，避免风控检测）": "Status: Off (recommended to avoid anti-detect flags)",
     "保留表格旧 UA（默认跟随当前内核）": "Keep legacy UA from table (defaults to current kernel)",
-    "外部编号 / 幂等键 (id / user_id / acc_id)": "External ID / Idempotency Key (id / user_id / acc_id)"
+    "外部编号 / 幂等键 (id / user_id / acc_id)": "External ID / Idempotency Key (id / user_id / acc_id)",
+    "仅暴露系统出厂语音（精简宿主语音）": "Factory-only OS speech voices (hide host extras)",
+    "关闭此窗口后可修改语音列表策略。": "Close this window to change the speech voice list policy.",
+    "当前内核暂不支持出厂语音精简，请更新至 v118+ 内核后使用。": "Current kernel does not support factory-only speech voices; update to v118+ kernel.",
+    "默认关闭（保留同系统原生语音）。开启后同系统 macOS/Windows 仅暴露出厂标准语音与 Chrome 云端语音，隐藏本机额外安装的语音包。": "Off by default (keeps native same-OS voices). When enabled, same-OS macOS/Windows profiles expose only factory standard voices plus Chrome cloud voices, hiding extra host voice packs.",
+    "原目录已被替换，仅删除回收站记录？": "Original folder was replaced — remove recycle bin record only?",
+    "仅删除记录（保留文件）": "Delete record only (keep files)",
+    "部分原目录已被替换，仅清理这些记录？": "Some folders were replaced — remove those records only?",
+    "仅清理记录（保留文件）": "Clear records only (keep files)"
   },
   "tpl": [
     [

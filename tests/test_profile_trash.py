@@ -354,3 +354,31 @@ def test_archive_restore_owned_records_links_external_id_conflict_and_purge_guar
     assert refused.status_code == 409
     assert refused.json()["error"]["code"] == "PROFILE_CHANGED"
     assert replacement_marker.read_text() == "do-not-delete"
+
+    # Issue #111: explicit allow_record_only=true clears the orphaned trash record
+    # WITHOUT touching or deleting the replacement directory on disk.
+    cleared = api.delete(f"{TRASH}/{pid}?allow_record_only=true")
+    assert cleared.status_code == 200
+    assert cleared.json()["data"]["deleted"] is True
+    assert cleared.json()["data"]["record_only"] is True
+    assert replacement_marker.read_text() == "do-not-delete"
+    assert all(item["id"] != pid for item in api.get(TRASH).json()["data"])
+
+    # Batch purge with allow_record_only=true also clears replaced-dir trash rows safely
+    p2 = api.post(PROFILES, json={"name": "Batch-Replaced-Trash"}).raise_for_status().json()["data"]
+    p2_dir = Path(p2["user_data_dir"])
+    api.post(f"{PROFILES}/{p2['id']}/trash").raise_for_status()
+    shutil.rmtree(p2_dir)
+    p2_dir.mkdir()
+    p2_marker = p2_dir / "keep-me.txt"
+    p2_marker.write_text("intact")
+    batch_blocked = api.post(f"{TRASH}/purge", json={"ids": [p2["id"]]}).raise_for_status().json()["data"]
+    assert batch_blocked["count"] == 0
+    assert batch_blocked["failed"][0]["code"] == "PROFILE_CHANGED"
+    batch_ok = api.post(
+        f"{TRASH}/purge",
+        json={"ids": [p2["id"]], "allow_record_only": True},
+    ).raise_for_status().json()["data"]
+    assert batch_ok["count"] == 1
+    assert batch_ok["record_only"] == [p2["id"]]
+    assert p2_marker.read_text() == "intact"

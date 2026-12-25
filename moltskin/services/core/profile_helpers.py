@@ -196,6 +196,7 @@ def serialize_profile(
         ),
         "chromium_canvas_noise": bool(row["chromium_canvas_noise"]),
         "chromium_audio_noise": bool(row["chromium_audio_noise"]),
+        "chromium_speech_factory_only": bool(row["chromium_speech_factory_only"]) if "chromium_speech_factory_only" in row.keys() else False,
         "startup_page": row["startup_page"],
         "startup_urls": json.loads(row["startup_urls"] or "[]"),
         "block_images": bool(row["block_images"]),

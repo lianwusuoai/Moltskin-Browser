@@ -24,7 +24,7 @@ moltskin/services/core/main.py       FastAPI 入口、认证中间件与路由�
         ├── services/routers/        27 个模块化业务域 FastAPI APIRouter
         ├── db.py                    SQLite schema、迁移、事务（纯 Moltskin Chromium 单内核）
         ├── launcher.py              启动、停止、状态回收、会话
-        ├── chromium.py              Chromium 启动参数与 39 项能力校验
+        ├── chromium.py              Chromium 启动参数与 40 项能力校验
         ├── chromium_presets.py      一键生成自洽真实 Chromium 指纹画像
         ├── cdp_ops/                 Sans-I/O 共享 CDP 操作引擎（同步 cdp.py / 异步 cdp_async.py）
         ├── mcp_server.py            63 个结构化 MCP 工具服务端
@@ -43,7 +43,7 @@ moltskin/services/core/main.py       FastAPI 入口、认证中间件与路由�
         ├── moltskin/_platforms/     跨平台适配层（macOS / Linux / Windows，PyPI 命名空间）
         ├── moltskin/_chromium/      打包进 PyPI wheel 的内核目录与版本清单
         └── chromium/                自研 Chromium 159.0.8154.113 补丁序列（0001..0010）、构建与能力探测
-              ├── patches/0001..0010 （10 个正交 C++ 子系统补丁，110 个 Chromium 文件，+7,558/-103 行 diff / 10,241 行补丁 + patches/v8/）
+              ├── patches/0001..0010 （10 个正交 C++ 子系统补丁，110 个 Chromium 文件，+8,044/-103 行 diff / 10,727 行补丁 + patches/v8/）
               ├── native.py
               ├── rebase_upstream.py
               ├── build_linux.py
@@ -72,7 +72,7 @@ moltskin/services/core/main.py       FastAPI 入口、认证中间件与路由�
 
 ### 2.2 指纹能力
 
-当前已实现的 **39 项**原生内核能力（`chromium/patches/0001-moltskin-switches-and-flags.patch` 导出，可用 `--version --moltskin-capabilities` 验证）：
+当前已实现的 **40 项**原生内核能力（`chromium/patches/0001-moltskin-switches-and-flags.patch` 导出，可用 `--version --moltskin-capabilities` 验证）：
 
 ```text
 moltskin-audio-noise
@@ -104,6 +104,7 @@ moltskin-runtime-enable-stealth
 moltskin-screen-avail
 moltskin-screen-metrics
 moltskin-speech-voices
+moltskin-speech-factory-only
 moltskin-toolbar
 moltskin-webgl-gpu-families
 moltskin-webgl-info
@@ -116,11 +117,11 @@ moltskin-webrtc-public-ip
 moltskin-workbench-button
 ```
 
-10 组正交 C++ 子系统补丁（`0001..0010`，共改动 **110** 个唯一 Chromium 文件、**`+7,558 / -103`** 行 diff / `10,241` 行补丁总长，另附 V8 子仓补丁 `patches/v8/0001-v8-inspector-suppress-console-preview.patch`，由原 42 个增量补丁整合而来，每个上游文件最多被 1 个补丁修改）：
+10 组正交 C++ 子系统补丁（`0001..0010`，共改动 **110** 个唯一 Chromium 文件、**`+8,044 / -103`** 行 diff / `10,727` 行补丁总长，另附 V8 子仓补丁 `patches/v8/0001-v8-inspector-suppress-console-preview.patch`，由原 42 个增量补丁整合而来，每个上游文件最多被 1 个补丁修改）：
 
 | 补丁 | 改动规模 | 能力 |
 |---|---|---|
-| `0001-moltskin-switches-and-flags.patch` | 15 文件, `+804/-8` | 全部 `--moltskin-*` 命令行开关、外部 Widevine CDM 注册、渲染/子进程转发与 39 项 `--moltskin-capabilities` 探针 |
+| `0001-moltskin-switches-and-flags.patch` | 15 文件, `+804/-8` | 全部 `--moltskin-*` 命令行开关、外部 Widevine CDM 注册、渲染/子进程转发与 40 项 `--moltskin-capabilities` 探针 |
 | `0002-moltskin-ui-panel-and-branding.patch` | 10 文件, `+546/-5` | 原生 Views 面板/工具栏按钮、Dock/任务栏零 DOM 注入环境胶囊徽章、macOS 最后窗口关闭原生退出与品牌信息 |
 | `0003-canvas-and-clientrects-fingerprint.patch` | 17 文件, `+579/-13` | Canvas 2D / WebGL / OffscreenCanvas 边缘感知 `±1` 确定性噪声、读取限制与 `float32` 亚像素 `ClientRects`/`measureText` 微扰 |
 | `0004-audio-fingerprint.patch` | 7 文件, `+223/-8` | `OfflineAudioContext` / `decodeAudioData` / `AnalyserNode` 静音保真 `±1e-5` 音频噪声 |
@@ -334,7 +335,7 @@ PY
 ### 8.1 当前内核与补丁基线
 
 - 当前锁定上游：**Chromium Stable**（见 `chromium/upstream.json`，当前 `159.0.8154.113`，由 `chromium/verify_upstream.py` 校验 Gitiles 官方 tag 与 40 位 commit）。
-- 补丁结构：**10 个正交 C++ 子系统补丁**（`chromium/patches/0001-*.patch` .. `0010-*.patch`，原 42 个增量补丁合并，共改动 **110** 个唯一 Chromium 文件、**`+7,558 / -103`** 行 diff / `10,241` 行补丁总长，另附 V8 子仓补丁 `patches/v8/0001-v8-inspector-suppress-console-preview.patch`，提供 **39** 项原生能力探针）。
+- 补丁结构：**10 个正交 C++ 子系统补丁**（`chromium/patches/0001-*.patch` .. `0010-*.patch`，原 42 个增量补丁合并，共改动 **110** 个唯一 Chromium 文件、**`+8,044 / -103`** 行 diff / `10,727` 行补丁总长，另附 V8 子仓补丁 `patches/v8/0001-v8-inspector-suppress-console-preview.patch`，提供 **40** 项原生能力探针）。
 - 职责边界（文档与发布说明必须诚实准确，不得夸大）：
   - `0010-cdp-and-automation-stealth.patch`（594 行，7 文件 + V8 补丁）在 C++ 层关闭 `AutomationControlled`（`navigator.webdriver`）与自动化提示栏，并在 Blink/V8 Inspector 层提供零副作用 `Error` 镜像序列化与 `suppressConsolePreview()` 控制台预览抑制以屏蔽 `Runtime.enable` 探针泄漏；
   - 免 `Runtime.enable` 隔离世界 CDP 调度与拟人鼠标/击键/滚动位于 Python 控制层（`moltskin/services/core/cdp_ops/`、`cdp.py`、`cdp_async.py`），不是独立 C++ 输入栈；

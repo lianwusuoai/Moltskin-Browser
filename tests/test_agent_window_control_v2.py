@@ -13,6 +13,7 @@ import pytest
 
 from moltskin.services.core import (
     agent as side_agent,
+    db,
     live_view,
     main,
     security,
@@ -30,6 +31,12 @@ def _collect_sse(gen) -> list[dict[str, Any]]:
             if line.startswith("data:"):
                 out.append(json.loads(line[5:].strip()))
     return out
+
+
+@pytest.fixture(autouse=True)
+def _isolated_db(data_dir):
+    db.init_db()
+    return data_dir
 
 
 @pytest.fixture

@@ -5579,7 +5579,15 @@
     "自动复用本机（DRM 按需）": "Tự động dùng bản trên máy (khi cần DRM)",
     "当前状态：已关闭（推荐，避免风控检测）": "Trạng thái: Đã tắt (khuyên dùng để tránh bị phát hiện)",
     "保留表格旧 UA（默认跟随当前内核）": "Giữ UA cũ từ bảng (mặc định theo nhân hiện tại)",
-    "外部编号 / 幂等键 (id / user_id / acc_id)": "ID ngoài / Khóa lũy đẳng (id / user_id / acc_id)"
+    "外部编号 / 幂等键 (id / user_id / acc_id)": "ID ngoài / Khóa lũy đẳng (id / user_id / acc_id)",
+    "仅暴露系统出厂语音（精简宿主语音）": "Chỉ hiển thị giọng nói mặc định của hệ thống",
+    "关闭此窗口后可修改语音列表策略。": "Đóng cửa sổ này để thay đổi chính sách danh sách giọng nói.",
+    "当前内核暂不支持出厂语音精简，请更新至 v118+ 内核后使用。": "Nhân hiện tại chưa hỗ trợ lọc giọng nói mặc định; vui lòng cập nhật lên nhân v118+.",
+    "默认关闭（保留同系统原生语音）。开启后同系统 macOS/Windows 仅暴露出厂标准语音与 Chrome 云端语音，隐藏本机额外安装的语音包。": "Tắt mặc định (giữ giọng gốc của hệ thống). Khi bật, chỉ hiển thị giọng chuẩn macOS/Windows và giọng đám mây Chrome, ẩn gói giọng cài thêm.",
+    "原目录已被替换，仅删除回收站记录？": "Thư mục gốc đã bị thay thế — chỉ xóa bản ghi trong thùng rác?",
+    "仅删除记录（保留文件）": "Chỉ xóa bản ghi (giữ tệp)",
+    "部分原目录已被替换，仅清理这些记录？": "Một số thư mục gốc đã bị thay thế — chỉ dọn các bản ghi này?",
+    "仅清理记录（保留文件）": "Chỉ dọn bản ghi (giữ tệp)"
   },
   "tpl": [
     [

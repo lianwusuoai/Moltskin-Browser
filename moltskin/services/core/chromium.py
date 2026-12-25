@@ -20,7 +20,7 @@ from moltskin._chromium.native import (
     MEDIA_CAPTURE_CAPABILITY, PORT_SCAN_PROTECTION_CAPABILITY, PROFILE_BADGE_CAPABILITY,
     QUIT_ON_LAST_WINDOW_CLOSE_CAPABILITY, VERSION_PATTERN, WIDEVINE_CDM_PATH_CAPABILITY,
     AUDIO_NOISE_CAPABILITY, CANVAS_NOISE_CAPABILITY, CLIENT_RECTS_NOISE_CAPABILITY, HARDWARE_REPORTING_CAPABILITY, LOCALE_CAPABILITY,
-    FONT_FILTER_CAPABILITY, FONT_FILTER_PROFILES_CAPABILITY, PLATFORM_CAPABILITY, SPEECH_VOICES_CAPABILITY,
+    FONT_FILTER_CAPABILITY, FONT_FILTER_PROFILES_CAPABILITY, PLATFORM_CAPABILITY, SPEECH_FACTORY_ONLY_CAPABILITY, SPEECH_VOICES_CAPABILITY,
     SCREEN_METRICS_CAPABILITY, SCREEN_AVAIL_CAPABILITY,
     WEBDRIVER_CAPABILITY, WEBGL_DEBUG_INFO_CAPABILITY, WEBGL_GPU_FAMILIES_CAPABILITY, WEBGL_INFO_CAPABILITY, WEBGL_PARAMS_CAPABILITY,
     BRAND_CAPABILITY, HARDWARE_PROFILE_CAPABILITY, WEBGPU_CAPABILITY, WEBRTC_IP_CAPABILITY, WEBRTC_IPV6_RELAY_CAPABILITY,
@@ -188,6 +188,7 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
                    port_scan_allowlist: str = "",
                    widevine_cdm_mode: str = "off",
                    widevine_cdm_path: str = "",
+                   speech_factory_only: bool = False,
                    quit_on_last_window_close: bool = True,
                    show_bookmark_bar: bool = True,
                    native_translate_enabled: bool = False,
@@ -433,6 +434,8 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
         # profiles with an explicit browser_language (preventing e.g. a zh-CN
         # host from leaking Microsoft Huihui/Kangkang on an en-US profile).
         args.append(f"--{SPEECH_VOICES_CAPABILITY}={browser_language or 'en-US'}")
+    if speech_factory_only and SPEECH_FACTORY_ONLY_CAPABILITY in capabilities:
+        args.append("--" + SPEECH_FACTORY_ONLY_CAPABILITY)
     skip_redundant_ua = bool(
         chromium_user_agent
         and not chromium_platform

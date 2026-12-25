@@ -5579,7 +5579,15 @@
     "自动复用本机（DRM 按需）": "Réutilisation locale auto (DRM à la demande)",
     "当前状态：已关闭（推荐，避免风控检测）": "Statut : Désactivé (recommandé pour éviter la détection)",
     "保留表格旧 UA（默认跟随当前内核）": "Conserver l'ancien UA du tableau (noyau actuel par défaut)",
-    "外部编号 / 幂等键 (id / user_id / acc_id)": "ID externe / Clé d'idempotence (id / user_id / acc_id)"
+    "外部编号 / 幂等键 (id / user_id / acc_id)": "ID externe / Clé d'idempotence (id / user_id / acc_id)",
+    "仅暴露系统出厂语音（精简宿主语音）": "Voix système d'usine uniquement (masquer les voix hôtes)",
+    "关闭此窗口后可修改语音列表策略。": "Fermez cette fenêtre pour modifier la politique de liste des voix.",
+    "当前内核暂不支持出厂语音精简，请更新至 v118+ 内核后使用。": "Le noyau actuel ne prend pas en charge la liste de voix d'usine ; mettez à jour vers v118+.",
+    "默认关闭（保留同系统原生语音）。开启后同系统 macOS/Windows 仅暴露出厂标准语音与 Chrome 云端语音，隐藏本机额外安装的语音包。": "Désactivé par défaut (conserve les voix natives). Activé, n'expose que les voix d'usine macOS/Windows et les voix cloud Chrome.",
+    "原目录已被替换，仅删除回收站记录？": "Le dossier d'origine a été remplacé — supprimer uniquement l'entrée de la corbeille ?",
+    "仅删除记录（保留文件）": "Supprimer l'entrée uniquement (garder les fichiers)",
+    "部分原目录已被替换，仅清理这些记录？": "Certains dossiers ont été remplacés — nettoyer uniquement ces entrées ?",
+    "仅清理记录（保留文件）": "Nettoyer les entrées uniquement (garder les fichiers)"
   },
   "tpl": [
     [

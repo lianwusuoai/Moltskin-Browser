@@ -10,7 +10,13 @@ import subprocess
 from fastapi.testclient import TestClient
 import pytest
 
-from moltskin.services.core import chromium, main, security, translator
+from moltskin.services.core import chromium, db, main, security, translator
+
+
+@pytest.fixture(autouse=True)
+def _isolated_db(data_dir):
+    db.init_db()
+    return data_dir
 
 
 @pytest.fixture

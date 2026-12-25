@@ -5579,7 +5579,15 @@
     "自动复用本机（DRM 按需）": "Gunakan lokal otomatis (DRM sesuai kebutuhan)",
     "当前状态：已关闭（推荐，避免风控检测）": "Status: Nonaktif (disarankan untuk menghindari deteksi)",
     "保留表格旧 UA（默认跟随当前内核）": "Pertahankan UA lama dari tabel (default ikuti kernel)",
-    "外部编号 / 幂等键 (id / user_id / acc_id)": "ID Eksternal / Kunci Idempotensi (id / user_id / acc_id)"
+    "外部编号 / 幂等键 (id / user_id / acc_id)": "ID Eksternal / Kunci Idempotensi (id / user_id / acc_id)",
+    "仅暴露系统出厂语音（精简宿主语音）": "Hanya suara bawaan OS (sembunyikan suara tambahan host)",
+    "关闭此窗口后可修改语音列表策略。": "Tutup jendela ini untuk mengubah kebijakan daftar suara.",
+    "当前内核暂不支持出厂语音精简，请更新至 v118+ 内核后使用。": "Kernel saat ini belum mendukung suara bawaan saja; perbarui ke kernel v118+.",
+    "默认关闭（保留同系统原生语音）。开启后同系统 macOS/Windows 仅暴露出厂标准语音与 Chrome 云端语音，隐藏本机额外安装的语音包。": "Nonaktif secara default (mempertahankan suara asli OS). Jika aktif, hanya menampilkan suara bawaan macOS/Windows dan suara cloud Chrome.",
+    "原目录已被替换，仅删除回收站记录？": "Folder asli telah diganti — hapus catatan tempat sampah saja?",
+    "仅删除记录（保留文件）": "Hapus catatan saja (simpan file)",
+    "部分原目录已被替换，仅清理这些记录？": "Beberapa folder telah diganti — bersihkan catatan tersebut saja?",
+    "仅清理记录（保留文件）": "Bersihkan catatan saja (simpan file)"
   },
   "tpl": [
     [

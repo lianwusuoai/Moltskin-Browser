@@ -260,7 +260,7 @@ index 8d4c98859d..bb0a848293 100644
        frame->GetPage()->GetChromeClient().GetScreenInfo(*frame);
    if (screen_info.is_monochrome) {
 diff --git a/third_party/blink/renderer/core/events/navigator_events.cc b/third_party/blink/renderer/core/events/navigator_events.cc
-index a57561775c..7bb0bbae07 100644
+index a57561775c..7bd9169a63 100644
 --- a/third_party/blink/renderer/core/events/navigator_events.cc
 +++ b/third_party/blink/renderer/core/events/navigator_events.cc
 @@ -30,6 +30,7 @@
@@ -271,7 +271,7 @@ index a57561775c..7bb0bbae07 100644
  #include "third_party/blink/renderer/core/frame/local_dom_window.h"
  #include "third_party/blink/renderer/core/frame/local_frame.h"
  #include "third_party/blink/renderer/core/frame/navigator.h"
-@@ -38,6 +39,14 @@
+@@ -38,6 +39,15 @@
  namespace blink {
  
  int32_t NavigatorEvents::maxTouchPoints(Navigator& navigator) {
@@ -279,9 +279,10 @@ index a57561775c..7bb0bbae07 100644
 +    if (platform->is_mobile()) {
 +      return 5;
 +    }
-+    if (platform->platform == "macos") {
-+      return 0;
-+    }
++    // Simulated desktop profiles (Windows/macOS/Linux) must report 0 even when
++    // running on a touch-screen host laptop (Issue #106). Native personal
++    // sessions omit --moltskin-platform and preserve the host touch count.
++    return 0;
 +  }
    LocalDOMWindow* window = navigator.DomWindow();
    return window ? window->GetFrame()->GetSettings()->GetMaxTouchPoints() : 0;

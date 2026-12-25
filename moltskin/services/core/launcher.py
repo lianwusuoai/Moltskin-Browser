@@ -1053,6 +1053,7 @@ def _launch_impl(
             port_scan_allowlist=str(launch_settings["port_scan_allowlist"] or ""),
             widevine_cdm_mode=str(launch_settings["widevine_cdm_mode"] or "off"),
             widevine_cdm_path=str(launch_settings["widevine_cdm_path"] or ""),
+            speech_factory_only=bool(profile["chromium_speech_factory_only"]) if "chromium_speech_factory_only" in profile.keys() else False,
             quit_on_last_window_close=bool(launch_settings["quit_on_last_window_close"]),
             show_bookmark_bar=bool(profile_defaults.get_profile_defaults().get("show_bookmark_bar", True)),
             native_translate_enabled=native_tr_on,
@@ -1094,7 +1095,7 @@ def _launch_impl(
             "chromium_renderer_limit", "hardware_reporting", "canvas_readback", "webgl_debug_info",
             "proxy_id", "startup_page", "startup_urls", "block_images", "browser_language",
             "browser_timezone", "browser_window_size", "chromium_screen", "chromium_platform",
-            "chromium_webgl", "chromium_canvas_noise", "chromium_audio_noise",
+            "chromium_webgl", "chromium_canvas_noise", "chromium_audio_noise", "chromium_speech_factory_only",
             "chromium_hardware_concurrency", "chromium_device_memory",
         )
         def _launch_field_changed(key: str) -> bool:

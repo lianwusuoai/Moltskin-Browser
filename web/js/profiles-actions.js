@@ -752,10 +752,34 @@ async function handleSingleTrashAction(profileId, action) {
         toast(`已恢复「${restored.name}」`);
       }
     } else {
-      await api(path, { method: "DELETE" });
+      let purgedRes;
+      try {
+        purgedRes = await api(path, { method: "DELETE" });
+      } catch (err) {
+        if (err.code === "PROFILE_CHANGED") {
+          const ok = await _confirmTrashAction(
+            "原目录已被替换，仅删除回收站记录？",
+            `「${profile.name}」的本地目录已被其他文件替换。为防止误删现有数据，可选择仅移除此条回收站记录并完整保留磁盘上的目录文件。`,
+            { okText: "仅删除记录（保留文件）", danger: true },
+          );
+          if (!ok) {
+            trashErrors.set(profile.id, err.message);
+            trashNotice = `已取消删除「${profile.name}」。`;
+            return;
+          }
+          purgedRes = await api(path + "?allow_record_only=true", { method: "DELETE" });
+        } else {
+          throw err;
+        }
+      }
       trashSelected.delete(profile.id);
-      trashNotice = `已永久删除「${profile.name}」。`;
-      toast(`已永久删除「${profile.name}」`);
+      if (purgedRes?.record_only) {
+        trashNotice = `已清理「${profile.name}」的回收站记录（已保留被替换的磁盘目录）。`;
+        toast(`已仅删除「${profile.name}」记录（保留磁盘文件）`);
+      } else {
+        trashNotice = `已永久删除「${profile.name}」。`;
+        toast(`已永久删除「${profile.name}」`);
+      }
     }
   } catch (err) {
     trashErrors.set(profile.id, err.message);
@@ -789,8 +813,33 @@ async function emptyAllTrash() {
     }
     trashSelected.clear();
     if (failed.length) {
-      trashNotice = `已清空 ${count} 个，另有 ${failed.length} 个删除失败。`;
-      toast(trashNotice, true);
+      const replacedIds = failed.filter((item) => item?.code === "PROFILE_CHANGED" && item?.id).map((item) => item.id);
+      if (replacedIds.length) {
+        const okRecordOnly = await _confirmTrashAction(
+          "部分原目录已被替换，仅清理这些记录？",
+          `有 ${replacedIds.length} 条回收站记录的原目录已被替换（未删文件）。是否仅清除这些回收站记录并保留磁盘上的现有目录？`,
+          { okText: "仅清理记录（保留文件）", danger: true },
+        );
+        if (okRecordOnly) {
+          const retryRes = await api("/trash/profiles/purge", {
+            method: "POST",
+            body: JSON.stringify({ ids: replacedIds, allow_record_only: true }),
+          });
+          for (const id of retryRes?.purged || []) trashErrors.delete(id);
+          const totalDone = count + Number(retryRes?.count || 0);
+          const leftFailed = (failed.length - replacedIds.length) + (Array.isArray(retryRes?.failed) ? retryRes.failed.length : 0);
+          trashNotice = leftFailed
+            ? `已清理 ${totalDone} 个（含 ${retryRes?.count || 0} 条仅删记录），另有 ${leftFailed} 个失败。`
+            : `已清空回收站（共 ${totalDone} 个，其中 ${retryRes?.count || 0} 条仅删记录并保留磁盘文件）。`;
+          toast(trashNotice, leftFailed > 0);
+        } else {
+          trashNotice = `已清空 ${count} 个，另有 ${failed.length} 个删除失败。`;
+          toast(trashNotice, true);
+        }
+      } else {
+        trashNotice = `已清空 ${count} 个，另有 ${failed.length} 个删除失败。`;
+        toast(trashNotice, true);
+      }
     } else {
       trashNotice = `已一键清空回收站（共永久删除 ${count} 个窗口）。`;
       toast(`已清空回收站（${count} 个）`);
@@ -863,8 +912,36 @@ async function batchPurgeTrash() {
       if (item?.id) trashErrors.set(item.id, item.message || "永久删除失败");
     }
     if (failed.length) {
-      trashNotice = `已永久删除 ${count} 个，失败 ${failed.length} 个。`;
-      toast(trashNotice, true);
+      const replacedIds = failed.filter((item) => item?.code === "PROFILE_CHANGED" && item?.id).map((item) => item.id);
+      if (replacedIds.length) {
+        const okRecordOnly = await _confirmTrashAction(
+          "部分原目录已被替换，仅清理这些记录？",
+          `有 ${replacedIds.length} 条回收站记录的原目录已被替换（未删文件）。是否仅清除这些回收站记录并保留磁盘上的现有目录？`,
+          { okText: "仅清理记录（保留文件）", danger: true },
+        );
+        if (okRecordOnly) {
+          const retryRes = await api("/trash/profiles/purge", {
+            method: "POST",
+            body: JSON.stringify({ ids: replacedIds, allow_record_only: true }),
+          });
+          for (const id of retryRes?.purged || []) {
+            trashSelected.delete(id);
+            trashErrors.delete(id);
+          }
+          const totalDone = count + Number(retryRes?.count || 0);
+          const leftFailed = (failed.length - replacedIds.length) + (Array.isArray(retryRes?.failed) ? retryRes.failed.length : 0);
+          trashNotice = leftFailed
+            ? `已永久删除 ${totalDone} 个，失败 ${leftFailed} 个。`
+            : `已批量处理 ${totalDone} 个（其中 ${retryRes?.count || 0} 条仅删记录并保留磁盘文件）。`;
+          toast(trashNotice, leftFailed > 0);
+        } else {
+          trashNotice = `已永久删除 ${count} 个，失败 ${failed.length} 个。`;
+          toast(trashNotice, true);
+        }
+      } else {
+        trashNotice = `已永久删除 ${count} 个，失败 ${failed.length} 个。`;
+        toast(trashNotice, true);
+      }
     } else {
       trashNotice = `已批量永久删除 ${count} 个窗口。`;
       toast(`已永久删除 ${count} 个窗口`);

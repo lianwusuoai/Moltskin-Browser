@@ -652,6 +652,18 @@ function setEngineFields(prefix, saved = null) {
   $(prefix + "AudioNoiseHint").textContent = locked ? "关闭此窗口后可修改音频噪声。" :
     !state.engine ? "正在读取内核设置…" : !audioNoiseSupported ? "当前内核不支持音频噪声，请更新内核后使用。" :
     "开启后，OfflineAudioContext 渲染结果和解码音频会带稳定的微小样本扰动，听感不变。";
+  const speechFactory = $(prefix + "SpeechFactoryOnly");
+  if (speechFactory) {
+    const speechFactorySupported = capabilities?.supports_speech_factory_only_policy === true;
+    if (saved) speechFactory.checked = Boolean(saved.chromium_speech_factory_only);
+    speechFactory.disabled = locked || !speechFactorySupported;
+    const sfHint = $(prefix + "SpeechFactoryOnlyHint");
+    if (sfHint) {
+      sfHint.textContent = locked ? "关闭此窗口后可修改语音列表策略。" :
+        !state.engine ? "正在读取内核设置…" : !speechFactorySupported ? "当前内核暂不支持出厂语音精简，请更新至 v118+ 内核后使用。" :
+        "默认关闭（保留同系统原生语音）。开启后同系统 macOS/Windows 仅暴露出厂标准语音与 Chrome 云端语音，隐藏本机额外安装的语音包。";
+    }
+  }
   for (const field of chromiumProfileFields) {
     const choices = state.engine?.chromium?.[field.options] || [];
     const control = $(prefix + field.control);
@@ -740,6 +752,8 @@ function engineSettings(prefix, creating) {
     if (!canvasNoise.disabled) values.chromium_canvas_noise = canvasNoise.checked;
     const audioNoise = $(prefix + "AudioNoise");
     if (!audioNoise.disabled) values.chromium_audio_noise = audioNoise.checked;
+    const speechFactory = $(prefix + "SpeechFactoryOnly");
+    if (speechFactory && !speechFactory.disabled) values.chromium_speech_factory_only = speechFactory.checked;
     for (const field of chromiumProfileFields) {
       const control = $(prefix + field.control);
       if (!control.disabled) values[field.key] = control.value;
@@ -889,6 +903,7 @@ async function openProfileModal(id = null, {engine = "chromium", section = "prof
       chromium_mute_audio: Boolean(pd.chromium_mute_audio),
       chromium_canvas_noise: Boolean(pd.chromium_canvas_noise),
       chromium_audio_noise: pd.chromium_audio_noise !== undefined ? Boolean(pd.chromium_audio_noise) : true,
+      chromium_speech_factory_only: false,
     };
   }
   $("fName").value = isEdit ? (p?.name || "") : "";

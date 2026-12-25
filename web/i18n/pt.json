@@ -5579,7 +5579,15 @@
     "自动复用本机（DRM 按需）": "Reutilizar local auto (DRM sob demanda)",
     "当前状态：已关闭（推荐，避免风控检测）": "Status: Desativado (recomendado para evitar detecção)",
     "保留表格旧 UA（默认跟随当前内核）": "Manter UA antigo da tabela (padrão segue o núcleo atual)",
-    "外部编号 / 幂等键 (id / user_id / acc_id)": "ID externo / Chave de idempotência (id / user_id / acc_id)"
+    "外部编号 / 幂等键 (id / user_id / acc_id)": "ID externo / Chave de idempotência (id / user_id / acc_id)",
+    "仅暴露系统出厂语音（精简宿主语音）": "Apenas vozes de fábrica do sistema (ocultar extras)",
+    "关闭此窗口后可修改语音列表策略。": "Feche esta janela para alterar a política da lista de vozes.",
+    "当前内核暂不支持出厂语音精简，请更新至 v118+ 内核后使用。": "O núcleo atual não suporta vozes de fábrica; atualize para o núcleo v118+.",
+    "默认关闭（保留同系统原生语音）。开启后同系统 macOS/Windows 仅暴露出厂标准语音与 Chrome 云端语音，隐藏本机额外安装的语音包。": "Desativado por padrão (mantém vozes nativas). Quando ativado, expõe apenas vozes de fábrica macOS/Windows e vozes na nuvem do Chrome.",
+    "原目录已被替换，仅删除回收站记录？": "A pasta original foi substituída — remover apenas o registro da lixeira?",
+    "仅删除记录（保留文件）": "Excluir apenas o registro (manter arquivos)",
+    "部分原目录已被替换，仅清理这些记录？": "Algumas pastas foram substituídas — limpar apenas esses registros?",
+    "仅清理记录（保留文件）": "Limpar apenas registros (manter arquivos)"
   },
   "tpl": [
     [

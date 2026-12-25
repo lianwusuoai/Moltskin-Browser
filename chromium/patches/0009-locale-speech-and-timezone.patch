@@ -48,7 +48,7 @@ index ebcbcaade9..1173aa8901 100644
  }
  
 diff --git a/third_party/blink/renderer/modules/speech/speech_synthesis.cc b/third_party/blink/renderer/modules/speech/speech_synthesis.cc
-index 6c5b40a313..63a9772c4c 100644
+index 6c5b40a313..221e6744c4 100644
 --- a/third_party/blink/renderer/modules/speech/speech_synthesis.cc
 +++ b/third_party/blink/renderer/modules/speech/speech_synthesis.cc
 @@ -25,9 +25,16 @@
@@ -68,7 +68,7 @@ index 6c5b40a313..63a9772c4c 100644
  #include "third_party/blink/public/common/thread_safe_browser_interface_broker_proxy.h"
  #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
  #include "third_party/blink/public/platform/platform.h"
-@@ -47,6 +54,277 @@
+@@ -47,6 +54,283 @@
  
  namespace blink {
  
@@ -160,6 +160,12 @@ index 6c5b40a313..63a9772c4c 100644
 +    return std::nullopt;
 +  }
 +  return language;
++}
++
++bool IsMoltskinSpeechFactoryOnly() {
++  const base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
++  return command_line &&
++         command_line->HasSwitch(switches::kMoltskinSpeechFactoryOnly);
 +}
 +
 +std::optional<std::string> GetMoltskinLocaleLanguage() {
@@ -346,7 +352,7 @@ index 6c5b40a313..63a9772c4c 100644
  const char SpeechSynthesis::kSupplementName[] = "SpeechSynthesis";
  
  
-@@ -82,8 +360,203 @@ SpeechSynthesis::SpeechSynthesis(LocalDOMWindow& window)
+@@ -82,8 +366,217 @@ SpeechSynthesis::SpeechSynthesis(LocalDOMWindow& window)
        receiver_(this, &window),
        mojom_synthesis_(&window) {}
  
@@ -532,6 +538,20 @@ index 6c5b40a313..63a9772c4c 100644
 +    // Stock Linux Chrome without speech-dispatcher reports an empty voice list;
 +    // never leak Windows Microsoft or macOS Apple voices onto a Linux profile.
 +    mojom_voices.clear();
++  } else if (IsMoltskinSpeechFactoryOnly()) {
++    // Issue #99: opt-in factory-only speech subset on same-OS hosts so extra
++    // user-installed host OS voices are never exposed to web pages.
++    const std::string target_locale = locale.value_or("en-US");
++    const std::string_view target_os =
++        platform ? std::string_view(platform->platform) : kHostOs;
++    if (target_os == "macos" || target_os == "ios") {
++      mojom_voices =
++          BuildAppleSpeechVoices(target_locale, target_os == "ios");
++    } else if (target_os == "windows") {
++      mojom_voices = BuildMoltskinSpeechVoices(target_locale);
++    } else if (target_os == "linux") {
++      mojom_voices.clear();
++    }
 +  } else if (locale) {
 +    AlignHostDefaultVoiceToLocale(*locale, &mojom_voices);
 +  }

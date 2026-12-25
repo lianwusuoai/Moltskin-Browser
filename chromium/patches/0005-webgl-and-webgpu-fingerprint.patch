@@ -555,14 +555,18 @@ index 0871be88f2..b51769c868 100644
  
  const char* WebGLDebugRendererInfo::ExtensionName() {
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_debug_shaders.cc b/third_party/blink/renderer/modules/webgl/webgl_debug_shaders.cc
-index 0bd94e997d..976f1d2d37 100644
+index 0bd94e997d..9f8a070f52 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_debug_shaders.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl_debug_shaders.cc
-@@ -25,13 +25,234 @@
+@@ -25,13 +25,693 @@
  
  #include "third_party/blink/renderer/modules/webgl/webgl_debug_shaders.h"
  
++#include <algorithm>
++#include <cctype>
++#include <set>
 +#include <string>
++#include <unordered_map>
 +#include <vector>
 +
  #include "third_party/blink/renderer/modules/webgl/gl_string_query.h"
@@ -579,6 +583,10 @@ index 0bd94e997d..976f1d2d37 100644
 +bool IsIdentChar(char c) {
 +  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
 +         (c >= '0' && c <= '9') || c == '_';
++}
++
++bool IsIdentStart(char c) {
++  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
 +}
 +
 +const char* MapGlslTypeToHlsl(const std::string& glsl_type) {
@@ -601,7 +609,13 @@ index 0bd94e997d..976f1d2d37 100644
 +  if (glsl_type == "mat2") return "float2x2";
 +  if (glsl_type == "mat3") return "float3x3";
 +  if (glsl_type == "mat4") return "float4x4";
++  if (glsl_type == "sampler2D") return "Texture2D";
++  if (glsl_type == "samplerCube") return "TextureCube";
 +  return nullptr;
++}
++
++bool IsSamplerHlslType(const std::string& hlsl_type) {
++  return hlsl_type == "Texture2D" || hlsl_type == "TextureCube";
 +}
 +
 +struct ShaderDecl {
@@ -610,8 +624,9 @@ index 0bd94e997d..976f1d2d37 100644
 +  std::string name;
 +};
 +
-+std::vector<std::string> TokenizeShaderHeader(const std::string& src) {
-+  std::vector<std::string> tokens;
++std::string StripCommentsAndPreprocessor(const std::string& src) {
++  std::string out;
++  out.reserve(src.size());
 +  size_t i = 0;
 +  const size_t n = src.size();
 +  while (i < n) {
@@ -622,31 +637,44 @@ index 0bd94e997d..976f1d2d37 100644
 +    if (src[i] == '/' && i + 1 < n && src[i + 1] == '*') {
 +      i += 2;
 +      while (i + 1 < n && !(src[i] == '*' && src[i + 1] == '/')) ++i;
-+      i += 2;
++      i = std::min(i + 2, n);
++      out.push_back(' ');
 +      continue;
 +    }
 +    if (src[i] == '#') {
 +      while (i < n && src[i] != '\n') ++i;
 +      continue;
 +    }
-+    if (IsIdentChar(src[i])) {
++    out.push_back(src[i++]);
++  }
++  return out;
++}
++
++std::vector<std::string> TokenizeShaderHeader(const std::string& clean_src) {
++  std::vector<std::string> tokens;
++  size_t i = 0;
++  const size_t n = clean_src.size();
++  while (i < n) {
++    if (IsIdentChar(clean_src[i])) {
 +      size_t start = i;
-+      while (i < n && IsIdentChar(src[i])) ++i;
-+      tokens.emplace_back(src.substr(start, i - start));
++      while (i < n && IsIdentChar(clean_src[i])) ++i;
++      tokens.emplace_back(clean_src.substr(start, i - start));
 +      continue;
 +    }
-+    if (src[i] == ';' || src[i] == '{' || src[i] == '}') {
-+      tokens.emplace_back(1, src[i]);
++    if (clean_src[i] == ';' || clean_src[i] == '{' || clean_src[i] == '}' ||
++        clean_src[i] == '(' || clean_src[i] == ')' || clean_src[i] == ',') {
++      tokens.emplace_back(1, clean_src[i]);
 +    }
 +    ++i;
 +  }
 +  return tokens;
 +}
 +
-+std::vector<ShaderDecl> ExtractShaderDecls(const std::string& src,
++std::vector<ShaderDecl> ExtractShaderDecls(const std::string& clean_src,
 +                                           const std::string& metal_utf8) {
 +  std::vector<ShaderDecl> out;
-+  std::vector<std::string> toks = TokenizeShaderHeader(src);
++  std::set<std::string> seen_names;
++  std::vector<std::string> toks = TokenizeShaderHeader(clean_src);
 +  int brace_depth = 0;
 +  for (size_t i = 0; i < toks.size(); ++i) {
 +    if (toks[i] == "{") {
@@ -658,60 +686,381 @@ index 0bd94e997d..976f1d2d37 100644
 +      continue;
 +    }
 +    if (brace_depth != 0) continue;
++    // Skip layout(...) prefix before in/out/uniform.
++    if (toks[i] == "layout" && i + 1 < toks.size() && toks[i + 1] == "(") {
++      int pdepth = 0;
++      while (i < toks.size()) {
++        if (toks[i] == "(") ++pdepth;
++        else if (toks[i] == ")") {
++          --pdepth;
++          if (pdepth <= 0) break;
++        }
++        ++i;
++      }
++      continue;
++    }
 +    const std::string& q = toks[i];
 +    if (q != "uniform" && q != "attribute" && q != "in" && q != "varying" &&
 +        q != "out") {
 +      continue;
 +    }
 +    size_t j = i + 1;
-+    if (j < toks.size() && (toks[j] == "lowp" || toks[j] == "mediump" ||
-+                            toks[j] == "highp" || toks[j] == "flat" ||
-+                            toks[j] == "smooth")) {
++    while (j < toks.size() &&
++           (toks[j] == "lowp" || toks[j] == "mediump" || toks[j] == "highp" ||
++            toks[j] == "flat" || toks[j] == "smooth" ||
++            toks[j] == "centroid" || toks[j] == "invariant")) {
 +      ++j;
 +    }
 +    if (j + 1 >= toks.size()) continue;
 +    const char* mapped = MapGlslTypeToHlsl(toks[j]);
 +    if (!mapped) continue;
 +    const std::string& ident = toks[j + 1];
-+    if (ident.empty() || ident == ";" || ident == "{") continue;
-+    // Respect ANGLE dead-variable elimination when Metal output already pruned unused symbols.
++    if (ident.empty() || !IsIdentStart(ident[0]) || seen_names.count(ident)) {
++      continue;
++    }
++    // Respect ANGLE dead-variable elimination when Metal output already pruned
++    // unused symbols (keep samplers and varyings/outputs when referenced).
 +    if (!metal_utf8.empty() &&
 +        metal_utf8.find("_u" + ident) == std::string::npos &&
 +        metal_utf8.find(ident) == std::string::npos) {
 +      continue;
 +    }
++    seen_names.insert(ident);
 +    out.push_back({q, mapped, ident});
-+    if (out.size() >= 16) break;
++    if (out.size() >= 24) break;
 +  }
 +  return out;
 +}
 +
++std::string ExtractMainBody(const std::string& clean_src) {
++  size_t pos = 0;
++  while (pos < clean_src.size()) {
++    size_t found = clean_src.find("main", pos);
++    if (found == std::string::npos) return "";
++    bool left_ok = (found == 0 || !IsIdentChar(clean_src[found - 1]));
++    bool right_ok = (found + 4 >= clean_src.size() ||
++                     !IsIdentChar(clean_src[found + 4]));
++    if (left_ok && right_ok) {
++      size_t p = found + 4;
++      while (p < clean_src.size() &&
++             std::isspace(static_cast<unsigned char>(clean_src[p]))) {
++        ++p;
++      }
++      if (p < clean_src.size() && clean_src[p] == '(') {
++        size_t close_p = clean_src.find(')', p);
++        if (close_p != std::string::npos) {
++          size_t brace = close_p + 1;
++          while (brace < clean_src.size() &&
++                 std::isspace(static_cast<unsigned char>(clean_src[brace]))) {
++            ++brace;
++          }
++          if (brace < clean_src.size() && clean_src[brace] == '{') {
++            int depth = 0;
++            size_t end = brace;
++            while (end < clean_src.size()) {
++              if (clean_src[end] == '{') ++depth;
++              else if (clean_src[end] == '}') {
++                --depth;
++                if (depth == 0) {
++                  return clean_src.substr(brace + 1, end - brace - 1);
++                }
++              }
++              ++end;
++            }
++          }
++        }
++      }
++    }
++    pos = found + 4;
++  }
++  return "";
++}
++
++std::string TrimAscii(const std::string& s) {
++  size_t b = 0;
++  while (b < s.size() && std::isspace(static_cast<unsigned char>(s[b]))) ++b;
++  size_t e = s.size();
++  while (e > b && std::isspace(static_cast<unsigned char>(s[e - 1]))) --e;
++  return s.substr(b, e - b);
++}
++
++// Conservative GLSL->HLSL token translator for straight-line statements inside
++// main(). Returns empty string if the statement contains unsupported control
++// flow or helper calls so the caller can fall back to a guaranteed-valid HLSL
++// expression referencing the declared shader inputs and uniforms.
++std::string TranslateGlslStatementToHlsl(
++    const std::string& stmt,
++    const std::unordered_map<std::string, std::string>& symbol_map,
++    const std::set<std::string>& sampler_names,
++    const std::set<std::string>& local_vars,
++    bool is_vertex) {
++  static constexpr std::pair<const char*, const char*> kTypeAndBuiltinMap[] = {
++      {"vec2", "float2"},        {"vec3", "float3"},
++      {"vec4", "float4"},        {"ivec2", "int2"},
++      {"ivec3", "int3"},         {"ivec4", "int4"},
++      {"uvec2", "uint2"},        {"uvec3", "uint3"},
++      {"uvec4", "uint4"},        {"bvec2", "bool2"},
++      {"bvec3", "bool3"},        {"bvec4", "bool4"},
++      {"mat2", "float2x2"},      {"mat3", "float3x3"},
++      {"mat4", "float4x4"},      {"mix", "lerp"},
++      {"fract", "frac"},         {"inversesqrt", "rsqrt"},
++      {"dFdx", "ddx"},           {"dFdy", "ddy"},
++      {"mod", "fmod"},           {"atan", "atan2"},
++  };
++  static constexpr const char* kAllowedBuiltins[] = {
++      "float",      "int",         "uint",      "bool",         "const",
++      "sin",        "cos",         "tan",       "asin",         "acos",
++      "atan",       "pow",         "exp",       "log",          "exp2",
++      "log2",       "sqrt",        "abs",       "sign",         "floor",
++      "ceil",       "min",         "max",       "clamp",        "step",
++      "smoothstep", "length",      "distance",  "dot",          "cross",
++      "normalize",  "reflect",     "refract",   "radians",      "degrees",
++      "true",       "false",       "gl_Position", "gl_FragColor",
++      "gl_FragCoord", "gl_PointSize",
++  };
++  auto find_mapped_builtin = [](const std::string& name) -> const char* {
++    for (const auto& entry : kTypeAndBuiltinMap) {
++      if (name == entry.first) return entry.second;
++    }
++    return nullptr;
++  };
++  auto is_allowed_builtin = [](const std::string& name) -> bool {
++    for (const char* entry : kAllowedBuiltins) {
++      if (name == entry) return true;
++    }
++    return false;
++  };
++
++  // Reject compound blocks/loops/conditionals/ternary complexity or indexing
++  // that could yield invalid HLSL without a full AST.
++  if (stmt.find('{') != std::string::npos ||
++      stmt.find('}') != std::string::npos ||
++      stmt.find('[') != std::string::npos ||
++      stmt.find('?') != std::string::npos) {
++    return "";
++  }
++
++  std::string out;
++  out.reserve(stmt.size() + 32);
++  size_t i = 0;
++  const size_t n = stmt.size();
++  while (i < n) {
++    if (IsIdentStart(stmt[i])) {
++      size_t start = i;
++      while (i < n && IsIdentChar(stmt[i])) ++i;
++      std::string tok = stmt.substr(start, i - start);
++      const bool after_dot = (!out.empty() && out.back() == '.');
++      if (after_dot) {
++        out.append(tok);
++        continue;
++      }
++      if (tok == "if" || tok == "for" || tok == "while" || tok == "switch" ||
++          tok == "return" || tok == "discard" || tok == "struct") {
++        return "";
++      }
++      if (tok == "lowp" || tok == "mediump" || tok == "highp") {
++        continue;
++      }
++      // Translate texture2D(sampler, uv) / texture(sampler, uv) into HLSL
++      // Sample() call on the matching Texture2D/SamplerState pair.
++      if (tok == "texture2D" || tok == "texture" || tok == "textureCube") {
++        size_t p = i;
++        while (p < n && std::isspace(static_cast<unsigned char>(stmt[p]))) ++p;
++        if (p >= n || stmt[p] != '(') return "";
++        ++p;
++        while (p < n && std::isspace(static_cast<unsigned char>(stmt[p]))) ++p;
++        size_t s_start = p;
++        while (p < n && IsIdentChar(stmt[p])) ++p;
++        std::string sampler_tok = stmt.substr(s_start, p - s_start);
++        if (!sampler_names.count(sampler_tok)) return "";
++        while (p < n && std::isspace(static_cast<unsigned char>(stmt[p]))) ++p;
++        if (p >= n || stmt[p] != ',') return "";
++        ++p;
++        out.append("_");
++        out.append(sampler_tok);
++        out.append(".Sample(sampler_");
++        out.append(sampler_tok);
++        out.append(", ");
++        i = p;
++        continue;
++      }
++      if (tok == "gl_FragCoord") {
++        if (is_vertex) return "";
++        out.append("input.dx_Position");
++        continue;
++      }
++      if (tok == "gl_FragColor") {
++        if (is_vertex) return "";
++        out.append("gl_Color0");
++        continue;
++      }
++      if (auto it = symbol_map.find(tok); it != symbol_map.end()) {
++        out.append(it->second);
++        continue;
++      }
++      if (const char* mapped = find_mapped_builtin(tok)) {
++        out.append(mapped);
++        continue;
++      }
++      if (local_vars.count(tok) || is_allowed_builtin(tok)) {
++        out.append(tok);
++        continue;
++      }
++      // Unknown helper function or undeclared symbol: abort statement
++      // translation and fall back to structured interface wiring.
++      return "";
++    }
++    out.push_back(stmt[i++]);
++  }
++  return TrimAscii(out);
++}
++
++std::string PromoteExprToFloat4(const std::string& expr,
++                                const std::string& hlsl_type) {
++  if (hlsl_type == "float4") return expr;
++  if (hlsl_type == "float3") return "float4(" + expr + ", 1.0)";
++  if (hlsl_type == "float2") return "float4(" + expr + ", 0.0, 1.0)";
++  if (hlsl_type == "float") return "float4(" + expr + ", " + expr + ", " + expr + ", 1.0)";
++  if (hlsl_type == "int" || hlsl_type == "uint") {
++    return "float4(float(" + expr + "), 0.0, 0.0, 1.0)";
++  }
++  return "float4(0.0, 0.0, 0.0, 1.0)";
++}
++
++std::string ZeroInitForHlslType(const std::string& hlsl_type) {
++  if (hlsl_type == "float") return "0.0";
++  if (hlsl_type == "float2") return "float2(0.0, 0.0)";
++  if (hlsl_type == "float3") return "float3(0.0, 0.0, 0.0)";
++  if (hlsl_type == "float4") return "float4(0.0, 0.0, 0.0, 1.0)";
++  return "(" + hlsl_type + ")0";
++}
++
 +String BuildDynamicD3D11Hlsl(WebGLShader* shader,
 +                             const String& metal_translated) {
-+  std::string raw_src = shader->Source().Utf8();
-+  std::vector<ShaderDecl> decls =
-+      ExtractShaderDecls(raw_src, metal_translated.Utf8());
++  const std::string clean_src =
++      StripCommentsAndPreprocessor(shader->Source().Utf8());
++  const std::vector<ShaderDecl> decls =
++      ExtractShaderDecls(clean_src, metal_translated.Utf8());
 +  const bool is_vertex = shader->GetType() == GL_VERTEX_SHADER;
++
++  std::vector<ShaderDecl> uniforms;
++  std::vector<ShaderDecl> samplers;
++  std::vector<ShaderDecl> inputs;
++  std::vector<ShaderDecl> outputs;
++  std::unordered_map<std::string, std::string> symbol_map;
++  std::set<std::string> sampler_names;
++
++  for (const auto& d : decls) {
++    if (d.qualifier == "uniform") {
++      if (IsSamplerHlslType(d.hlsl_type)) {
++        samplers.push_back(d);
++        sampler_names.insert(d.name);
++        symbol_map[d.name] = "_" + d.name;
++      } else {
++        uniforms.push_back(d);
++        symbol_map[d.name] = "_" + d.name;
++      }
++    } else if (is_vertex &&
++               (d.qualifier == "attribute" || d.qualifier == "in")) {
++      inputs.push_back(d);
++      symbol_map[d.name] = "input._" + d.name;
++    } else if (is_vertex &&
++               (d.qualifier == "varying" || d.qualifier == "out")) {
++      outputs.push_back(d);
++      symbol_map[d.name] = "output._" + d.name;
++    } else if (!is_vertex &&
++               (d.qualifier == "varying" || d.qualifier == "in")) {
++      inputs.push_back(d);
++      symbol_map[d.name] = "input._" + d.name;
++    } else if (!is_vertex && d.qualifier == "out") {
++      outputs.push_back(d);
++      symbol_map[d.name] = "output._" + d.name;
++    }
++  }
++
++  // Extract and conservatively translate straight-line statements from main().
++  const std::string main_body = ExtractMainBody(clean_src);
++  std::vector<std::string> translated_stmts;
++  std::set<std::string> local_vars;
++  bool wrote_primary_output = false;
++  if (!main_body.empty()) {
++    size_t start = 0;
++    while (start < main_body.size()) {
++      size_t semi = main_body.find(';', start);
++      if (semi == std::string::npos) break;
++      std::string raw_stmt = TrimAscii(main_body.substr(start, semi - start));
++      start = semi + 1;
++      if (raw_stmt.empty()) continue;
++
++      // Record local variable name if this statement is a typed declaration
++      // like "vec3 col = ..." or "const float a = ...".
++      std::vector<std::string> stoks = TokenizeShaderHeader(raw_stmt);
++      size_t ti = 0;
++      while (ti < stoks.size() &&
++             (stoks[ti] == "const" || stoks[ti] == "lowp" ||
++              stoks[ti] == "mediump" || stoks[ti] == "highp")) {
++        ++ti;
++      }
++      if (ti + 1 < stoks.size() && MapGlslTypeToHlsl(stoks[ti]) != nullptr &&
++          IsIdentStart(stoks[ti + 1][0]) &&
++          !symbol_map.count(stoks[ti + 1])) {
++        local_vars.insert(stoks[ti + 1]);
++      }
++
++      std::string hlsl_stmt = TranslateGlslStatementToHlsl(
++          raw_stmt, symbol_map, sampler_names, local_vars, is_vertex);
++      if (hlsl_stmt.empty()) {
++        translated_stmts.clear();
++        wrote_primary_output = false;
++        break;
++      }
++      if (is_vertex && hlsl_stmt.find("gl_Position") != std::string::npos) {
++        wrote_primary_output = true;
++      }
++      if (!is_vertex &&
++          (hlsl_stmt.find("gl_Color0") != std::string::npos ||
++           (!outputs.empty() &&
++            hlsl_stmt.find("output._" + outputs[0].name) !=
++                std::string::npos))) {
++        wrote_primary_output = true;
++      }
++      translated_stmts.push_back(hlsl_stmt + ";");
++      if (translated_stmts.size() >= 24) {
++        break;
++      }
++    }
++  }
 +
 +  StringBuilder sb;
 +  sb.Append("// INITIAL HLSL END\n\n");
++  sb.Append("#pragma warning(disable: 3556 3571)\n\n");
 +
-+  bool has_uniforms = false;
-+  for (const auto& d : decls) {
-+    if (d.qualifier == "uniform") {
-+      if (!has_uniforms) {
-+        sb.Append("// Uniforms\n\ncbuffer _Globals : register(b0)\n{\n");
-+        has_uniforms = true;
-+      }
++  if (!uniforms.empty()) {
++    sb.Append("// Uniforms\n\ncbuffer _Globals : register(b0)\n{\n");
++    for (const auto& d : uniforms) {
 +      sb.Append("    ");
 +      sb.Append(d.hlsl_type.c_str());
 +      sb.Append(" _");
 +      sb.Append(d.name.c_str());
 +      sb.Append(";\n");
 +    }
-+  }
-+  if (has_uniforms) {
 +    sb.Append("};\n\n");
++  }
++
++  for (size_t s_idx = 0; s_idx < samplers.size(); ++s_idx) {
++    sb.Append(samplers[s_idx].hlsl_type.c_str());
++    sb.Append(" _");
++    sb.Append(samplers[s_idx].name.c_str());
++    sb.Append(" : register(t");
++    sb.AppendNumber(s_idx);
++    sb.Append(");\nSamplerState sampler_");
++    sb.Append(samplers[s_idx].name.c_str());
++    sb.Append(" : register(s");
++    sb.AppendNumber(s_idx);
++    sb.Append(");\n");
++  }
++  if (!samplers.empty()) {
++    sb.Append("\n");
 +  }
 +
 +  if (is_vertex) {
@@ -721,69 +1070,179 @@ index 0bd94e997d..976f1d2d37 100644
 +        "    float2 dx_ViewCoords : packoffset(c2);\n"
 +        "    float2 dx_ViewScale  : packoffset(c3);\n"
 +        "};\n\n");
-+    int sem_idx = 0;
-+    bool has_inputs = false;
-+    for (const auto& d : decls) {
-+      if (d.qualifier == "attribute" || d.qualifier == "in") {
-+        if (!has_inputs) {
-+          sb.Append("struct VS_INPUT\n{\n");
-+          has_inputs = true;
-+        }
++    if (!inputs.empty()) {
++      sb.Append("struct VS_INPUT\n{\n");
++      for (size_t idx = 0; idx < inputs.size(); ++idx) {
 +        sb.Append("    ");
-+        sb.Append(d.hlsl_type.c_str());
++        sb.Append(inputs[idx].hlsl_type.c_str());
 +        sb.Append(" _");
-+        sb.Append(d.name.c_str());
++        sb.Append(inputs[idx].name.c_str());
 +        sb.Append(" : TEXCOORD");
-+        sb.AppendNumber(sem_idx++);
++        sb.AppendNumber(idx);
 +        sb.Append(";\n");
 +      }
-+    }
-+    if (has_inputs) {
 +      sb.Append("};\n\n");
 +    }
 +    sb.Append("struct VS_OUTPUT\n{\n");
-+    int out_idx = 0;
-+    for (const auto& d : decls) {
-+      if (d.qualifier == "varying" || d.qualifier == "out") {
-+        sb.Append("    ");
-+        sb.Append(d.hlsl_type.c_str());
-+        sb.Append(" _");
-+        sb.Append(d.name.c_str());
-+        sb.Append(" : TEXCOORD");
-+        sb.AppendNumber(out_idx++);
-+        sb.Append(";\n");
-+      }
++    for (size_t idx = 0; idx < outputs.size(); ++idx) {
++      sb.Append("    ");
++      sb.Append(outputs[idx].hlsl_type.c_str());
++      sb.Append(" _");
++      sb.Append(outputs[idx].name.c_str());
++      sb.Append(" : TEXCOORD");
++      sb.AppendNumber(idx);
++      sb.Append(";\n");
 +    }
 +    sb.Append("    float4 gl_Position : SV_Position;\n};\n\n");
-+    sb.Append(has_inputs ? "VS_OUTPUT main(VS_INPUT input)\n{\n"
-+                         : "VS_OUTPUT main()\n{\n");
++    sb.Append(!inputs.empty() ? "VS_OUTPUT main(VS_INPUT input)\n{\n"
++                              : "VS_OUTPUT main()\n{\n");
 +    sb.Append("    VS_OUTPUT output;\n");
-+    for (const auto& d : decls) {
-+      if (d.qualifier == "varying" || d.qualifier == "out") {
-+        sb.Append("    output._");
-+        sb.Append(d.name.c_str());
-+        sb.Append(" = (");
-+        sb.Append(d.hlsl_type.c_str());
-+        sb.Append(")0;\n");
++    sb.Append("    float4 gl_Position = float4(0.0, 0.0, 0.0, 1.0);\n");
++    for (const auto& d : outputs) {
++      sb.Append("    output._");
++      sb.Append(d.name.c_str());
++      sb.Append(" = ");
++      sb.Append(ZeroInitForHlslType(d.hlsl_type).c_str());
++      sb.Append(";\n");
++    }
++    if (!translated_stmts.empty() && wrote_primary_output) {
++      for (const auto& stmt : translated_stmts) {
++        sb.Append("    ");
++        sb.Append(stmt.c_str());
++        sb.Append("\n");
++      }
++    } else {
++      // Structured fallback: wire declared inputs/uniforms into gl_Position
++      // and varyings so distinct shaders never collapse to an identical shell.
++      for (const auto& out_d : outputs) {
++        for (const auto& in_d : inputs) {
++          if (in_d.hlsl_type == out_d.hlsl_type) {
++            sb.Append("    output._");
++            sb.Append(out_d.name.c_str());
++            sb.Append(" = input._");
++            sb.Append(in_d.name.c_str());
++            sb.Append(";\n");
++            break;
++          }
++        }
++      }
++      if (!inputs.empty()) {
++        sb.Append("    gl_Position = ");
++        sb.Append(PromoteExprToFloat4("input._" + inputs[0].name,
++                                      inputs[0].hlsl_type)
++                      .c_str());
++        sb.Append(";\n");
++      }
++      for (const auto& u : uniforms) {
++        if (u.hlsl_type == "float4x4") {
++          sb.Append("    gl_Position = mul(gl_Position, _");
++          sb.Append(u.name.c_str());
++          sb.Append(");\n");
++          break;
++        }
 +      }
 +    }
 +    sb.Append(
-+        "    output.gl_Position = float4(0.0, 0.0, 0.0, 1.0);\n"
++        "    gl_Position.x = gl_Position.x * dx_ViewScale.x;\n"
++        "    gl_Position.y = gl_Position.y * dx_ViewScale.y;\n"
++        "    output.gl_Position.x = gl_Position.x * dx_ViewAdjust.z + "
++        "gl_Position.w * dx_ViewAdjust.x;\n"
++        "    output.gl_Position.y = -(gl_Position.y * dx_ViewAdjust.w + "
++        "gl_Position.w * dx_ViewAdjust.y);\n"
++        "    output.gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;\n"
++        "    output.gl_Position.w = gl_Position.w;\n"
 +        "    return output;\n"
 +        "}\n");
 +  } else {
 +    sb.Append(
 +        "cbuffer DriverConstants : register(b1)\n{\n"
 +        "    float3 dx_DepthRange : packoffset(c0);\n"
-+        "};\n\n"
-+        "struct PS_OUTPUT\n{\n"
-+        "    float4 gl_Color0 : SV_Target0;\n"
-+        "};\n\n"
-+        "PS_OUTPUT main()\n{\n"
-+        "    PS_OUTPUT output;\n"
-+        "    output.gl_Color0 = float4(0.0, 0.0, 0.0, 1.0);\n"
-+        "    return output;\n"
-+        "}\n");
++        "};\n\n");
++    const bool has_ps_input = !inputs.empty() ||
++                              clean_src.find("gl_FragCoord") !=
++                                  std::string::npos;
++    if (has_ps_input) {
++      sb.Append("struct PS_INPUT\n{\n");
++      sb.Append("    float4 dx_Position : SV_Position;\n");
++      for (size_t idx = 0; idx < inputs.size(); ++idx) {
++        sb.Append("    ");
++        sb.Append(inputs[idx].hlsl_type.c_str());
++        sb.Append(" _");
++        sb.Append(inputs[idx].name.c_str());
++        sb.Append(" : TEXCOORD");
++        sb.AppendNumber(idx);
++        sb.Append(";\n");
++      }
++      sb.Append("};\n\n");
++    }
++    sb.Append("struct PS_OUTPUT\n{\n");
++    if (!outputs.empty()) {
++      for (size_t idx = 0; idx < outputs.size(); ++idx) {
++        sb.Append("    ");
++        sb.Append(outputs[idx].hlsl_type.c_str());
++        sb.Append(" _");
++        sb.Append(outputs[idx].name.c_str());
++        sb.Append(" : SV_Target");
++        sb.AppendNumber(idx);
++        sb.Append(";\n");
++      }
++    } else {
++      sb.Append("    float4 gl_Color0 : SV_Target0;\n");
++    }
++    sb.Append("};\n\n");
++    sb.Append(has_ps_input ? "PS_OUTPUT main(PS_INPUT input)\n{\n"
++                           : "PS_OUTPUT main()\n{\n");
++    sb.Append("    PS_OUTPUT output;\n");
++    if (outputs.empty()) {
++      sb.Append("    float4 gl_Color0 = float4(0.0, 0.0, 0.0, 1.0);\n");
++    } else {
++      for (const auto& d : outputs) {
++        sb.Append("    output._");
++        sb.Append(d.name.c_str());
++        sb.Append(" = ");
++        sb.Append(ZeroInitForHlslType(d.hlsl_type).c_str());
++        sb.Append(";\n");
++      }
++    }
++    if (!translated_stmts.empty() && wrote_primary_output) {
++      for (const auto& stmt : translated_stmts) {
++        sb.Append("    ");
++        sb.Append(stmt.c_str());
++        sb.Append("\n");
++      }
++    } else {
++      // Structured fallback: synthesize a valid color expression from declared
++      // samplers, varyings, or uniforms so each fragment shader stays distinct.
++      std::string color_expr;
++      if (!samplers.empty() && !inputs.empty() &&
++          inputs[0].hlsl_type == "float2") {
++        color_expr = "_" + samplers[0].name + ".Sample(sampler_" +
++                     samplers[0].name + ", input._" + inputs[0].name + ")";
++      } else if (!inputs.empty()) {
++        color_expr =
++            PromoteExprToFloat4("input._" + inputs[0].name, inputs[0].hlsl_type);
++      } else if (!uniforms.empty()) {
++        color_expr = PromoteExprToFloat4("_" + uniforms[0].name,
++                                         uniforms[0].hlsl_type);
++      }
++      if (!color_expr.empty()) {
++        if (outputs.empty()) {
++          sb.Append("    gl_Color0 = ");
++          sb.Append(color_expr.c_str());
++          sb.Append(";\n");
++        } else {
++          sb.Append("    output._");
++          sb.Append(outputs[0].name.c_str());
++          sb.Append(" = ");
++          sb.Append(color_expr.c_str());
++          sb.Append(";\n");
++        }
++      }
++    }
++    if (outputs.empty()) {
++      sb.Append("    output.gl_Color0 = gl_Color0;\n");
++    }
++    sb.Append("    return output;\n}\n");
 +  }
 +  return sb.ToString();
 +}
@@ -793,7 +1252,7 @@ index 0bd94e997d..976f1d2d37 100644
  WebGLDebugShaders::WebGLDebugShaders(WebGLRenderingContextBase* context,
                                       ExecutionContext*)
      : WebGLExtension(context) {
-@@ -51,8 +272,14 @@ String WebGLDebugShaders::getTranslatedShaderSource(WebGLShader* shader) {
+@@ -51,8 +731,14 @@ String WebGLDebugShaders::getTranslatedShaderSource(WebGLShader* shader) {
                                               shader))
      return "";
    GLStringQuery query(scoped.Context()->ContextGL());

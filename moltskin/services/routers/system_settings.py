@@ -480,6 +480,7 @@ def _chromium_policy_support(capabilities: frozenset[str]) -> dict[str, bool]:
         "supports_canvas_readback_policy": chromium_native.CANVAS_READBACK_CAPABILITY in capabilities,
         "supports_canvas_noise_policy": chromium_native.CANVAS_NOISE_CAPABILITY in capabilities,
         "supports_audio_noise_policy": chromium_native.AUDIO_NOISE_CAPABILITY in capabilities,
+        "supports_speech_factory_only_policy": chromium_native.SPEECH_FACTORY_ONLY_CAPABILITY in capabilities,
     }
 
 

@@ -440,9 +440,9 @@ def create_profile(payload: NewProfile):
                     "social_platform, account_username, account_password, totp_secret, email_profile_id, sms_phone, badge_text, badge_color, "
                     "chromium_js_heap_mb, chromium_mute_audio, chromium_renderer_limit, "
                     "chromium_hardware_concurrency, chromium_device_memory, "
-                    "browser_language, browser_timezone, locale_auto, browser_window_size, chromium_screen, chromium_platform, chromium_webgl, chromium_canvas_noise, chromium_audio_noise, chromium_user_agent, "
+                    "browser_language, browser_timezone, locale_auto, browser_window_size, chromium_screen, chromium_platform, chromium_webgl, chromium_canvas_noise, chromium_audio_noise, chromium_speech_factory_only, chromium_user_agent, "
                     "preview_platform, preview_platform_version, preview_architecture, canvas_readback, webgl_debug_info, hardware_reporting, external_id) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (profile_id, effective.name.strip(), effective.group_id or None, effective.proxy_id or None,
                      json.dumps(effective.tags, ensure_ascii=False), effective.remark,
                      "native",
@@ -455,7 +455,7 @@ def create_profile(payload: NewProfile):
                      int(effective.chromium_mute_audio), effective.chromium_renderer_limit,
                      effective.chromium_hardware_concurrency, effective.chromium_device_memory,
                      eff_lang,
-                     eff_tz, locale_auto_val, effective.browser_window_size, effective.chromium_screen, effective.chromium_platform, effective.chromium_webgl, int(effective.chromium_canvas_noise), int(effective.chromium_audio_noise), effective.chromium_user_agent,
+                     eff_tz, locale_auto_val, effective.browser_window_size, effective.chromium_screen, effective.chromium_platform, effective.chromium_webgl, int(effective.chromium_canvas_noise), int(effective.chromium_audio_noise), int(effective.chromium_speech_factory_only), effective.chromium_user_agent,
                      effective.preview_platform, effective.preview_platform_version, effective.preview_architecture,
                      effective.canvas_readback, effective.webgl_debug_info, effective.hardware_reporting, clean_external_id),
                 )
@@ -741,15 +741,15 @@ def list_trashed_profiles(request: Request):
 
 
 @router.delete("/api/v1/trash/profiles")
-def empty_trashed_profiles():
+def empty_trashed_profiles(allow_record_only: bool = False):
     """一键清空回收站全部已删除环境及其本地数据目录。"""
-    return {"data": recycle.purge_many(None)}
+    return {"data": recycle.purge_many(None, allow_record_only=allow_record_only)}
 
 
 @router.post("/api/v1/trash/profiles/purge")
 def purge_trashed_profiles_batch(payload: TrashBatchRequest = Body(default_factory=TrashBatchRequest)):
     """批量永久删除指定回收站环境（ids 为空时清空全部）。"""
-    return {"data": recycle.purge_many(payload.ids)}
+    return {"data": recycle.purge_many(payload.ids, allow_record_only=payload.allow_record_only)}
 
 
 @router.post("/api/v1/trash/profiles/restore")
@@ -783,9 +783,9 @@ def restore_trashed_profile(
 
 
 @router.delete("/api/v1/trash/profiles/{profile_id}")
-def purge_trashed_profile(profile_id: str):
-    recycle.purge(profile_id)
-    return {"data": {"id": profile_id, "deleted": True}}
+def purge_trashed_profile(profile_id: str, allow_record_only: bool = False):
+    meta = recycle.purge(profile_id, allow_record_only=allow_record_only)
+    return {"data": {"id": profile_id, "deleted": True, "record_only": bool(meta.get("record_only"))}}
 
 
 @router.get("/api/v1/trash/profile-cleanups")
@@ -876,9 +876,9 @@ def duplicate_profile(
                 "geolocation, geolocation_latitude, geolocation_longitude, geolocation_accuracy, webrtc_policy, "
                 "startup_page, startup_urls, block_images, chromium_js_heap_mb, chromium_mute_audio, chromium_renderer_limit, "
                 "chromium_hardware_concurrency, chromium_device_memory, "
-                "browser_language, browser_timezone, locale_auto, browser_window_size, chromium_screen, chromium_platform, chromium_webgl, chromium_canvas_noise, chromium_audio_noise, chromium_user_agent, "
+                "browser_language, browser_timezone, locale_auto, browser_window_size, chromium_screen, chromium_platform, chromium_webgl, chromium_canvas_noise, chromium_audio_noise, chromium_speech_factory_only, chromium_user_agent, "
                 "preview_platform, preview_platform_version, preview_architecture, canvas_readback, webgl_debug_info, hardware_reporting, badge_text, badge_color) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (new_profile_id, name, row["group_id"], row["proxy_id"], row["tags"], row["remark"], "native",
                  "{}", str(user_data_dir), row["headless"], ts, ts,
                  "chromium", row["chromium_version"], row["local_fonts"], row["media_capture"], row["geolocation"],
@@ -886,7 +886,7 @@ def duplicate_profile(
                  row["startup_page"], row["startup_urls"], row["block_images"], row["chromium_js_heap_mb"], row["chromium_mute_audio"],
                  row["chromium_renderer_limit"], hw_cores, hw_mem,
                  row["browser_language"], row["browser_timezone"], row_locale_auto, hw_window,
-                 hw_screen, hw_platform, hw_webgl, row["chromium_canvas_noise"], row["chromium_audio_noise"], hw_ua, row["preview_platform"], row["preview_platform_version"], row["preview_architecture"],
+                 hw_screen, hw_platform, hw_webgl, row["chromium_canvas_noise"], row["chromium_audio_noise"], row["chromium_speech_factory_only"] if "chromium_speech_factory_only" in row.keys() else 0, hw_ua, row["preview_platform"], row["preview_platform_version"], row["preview_architecture"],
                  row["canvas_readback"], row["webgl_debug_info"], row["hardware_reporting"],
                  row["badge_text"] if "badge_text" in row.keys() else "",
                  row["badge_color"] if "badge_color" in row.keys() else ""),

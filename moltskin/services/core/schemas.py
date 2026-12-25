@@ -55,6 +55,7 @@ class ChromiumWindowSettings(PlatformPreviewSettings):
     chromium_webgl: str = ""
     chromium_canvas_noise: bool = Field(default=False, strict=True)
     chromium_audio_noise: bool = Field(default=False, strict=True)
+    chromium_speech_factory_only: bool = Field(default=False, strict=True)
 
 
 class ProfileCreate(ChromiumWindowSettings):
@@ -218,3 +219,4 @@ class PlatformPreviewRequest(PlatformPreviewSettings):
 
 class TrashBatchRequest(BaseModel):
     ids: list[str] | None = None
+    allow_record_only: bool = False

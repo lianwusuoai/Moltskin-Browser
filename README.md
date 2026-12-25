@@ -60,7 +60,7 @@
 | Capability | **Moltskin (`MIT`)** | Closed-Source Anti-Detect Browsers | Stock Playwright / Puppeteer / Chrome |
 | :--- | :---: | :---: | :---: |
 | **Auditable Source & 100% Local Data** | Full MIT source + local SQLite WAL & OS Keychain/DPAPI | Proprietary binaries; cloud-first sync & telemetry | Open-source automation, no profile vault/proxy suite |
-| **Kernel-Level Anti-Detect Patching** | 10 orthogonal C++ patches on Chromium `159.0.8154.113` (`39/39` probes) | Closed kernel forks or JS overrides (unverifiable) | Stock Chrome (`webdriver`, `Runtime.enable`, font/WebGL leaks) |
+| **Kernel-Level Anti-Detect Patching** | 10 orthogonal C++ patches on Chromium `159.0.8154.113` (`40/40` probes) | Closed kernel forks or JS overrides (unverifiable) | Stock Chrome (`webdriver`, `Runtime.enable`, font/WebGL leaks) |
 | **Hardware Pool & Font Differentiation** | `28,927` dual-OS coherent pool (`1,863` pure macOS tuples) + `300+` seeded fonts | Varies by vendor; often opaque or repetitive presets | Single host machine fingerprint across all tabs |
 | **AI Agent & MCP Control** | Built-in `71`-tool MCP, `moltskin-browser` CLI & `auto` fast/human engine | Limited REST/RPA; no native zero-`Runtime.enable` MCP | Requires custom stealth plugins & manual humanization |
 | **Licensing & Cost** | **Free & MIT Open-Source** (unlimited local profiles) | Per-profile / per-seat monthly SaaS subscription | Free automation library |
@@ -112,7 +112,7 @@ uv pip install --python .venv/bin/python -e . --no-deps   # registers moltskin, 
 
 ## Visual Proof & Live Demo
 
-### Kernel-Level Fingerprint Isolation (`10` C++ Patches · `39/39` Probes)
+### Kernel-Level Fingerprint Isolation (`10` C++ Patches · `40/40` Probes)
 
 Same-OS macOS profile on Chromium `159.0.8154.59` — full C++ patch breakdown in [chromium/README.md](chromium/README.md) and [chromium/fingerprint-coverage.md](chromium/fingerprint-coverage.md), reproducible on your own machine via `python3 scripts/verify_moltskin.py`:
 
@@ -212,7 +212,7 @@ Verify your local install in ~60s with zero extra dependencies (`python3 scripts
 | **Full Benchmark Suite** | Speedometer 3.1 (`32.90`), MotionMark (`6,081`), JetStream (`438.8`), 20-surface fingerprint (`20/20`) & behavioral telemetry (`6/6`) | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) |
 | **Agent Control vs. `ego-lite`** | 25-round form speed (`119–152 ms` / `284–328 ms` async) & 10-task adversarial cross-origin CLI benchmark | [docs/AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md](docs/AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md) |
 | **Detector Verification Report** | BrowserScan (`100%`), CreepJS (`0% headless / 0% stealth`) & reproducible verification logs | [docs/fingerprint-verification-report.md](docs/fingerprint-verification-report.md) |
-| **Chromium `159` C++ Kernel** | 10 orthogonal C++ patches (`0001`–`0010`), `39/39` capability coverage, build scripts & upstream rebase SLA | [chromium/README.md](chromium/README.md) · [Coverage](chromium/fingerprint-coverage.md) · [SLA](chromium/UPSTREAM_SLA.md) |
+| **Chromium `159` C++ Kernel** | 10 orthogonal C++ patches (`0001`–`0010`), `40/40` capability coverage, build scripts & upstream rebase SLA | [chromium/README.md](chromium/README.md) · [Coverage](chromium/fingerprint-coverage.md) · [SLA](chromium/UPSTREAM_SLA.md) |
 | **Architecture, API & Security** | 3-layer core/agent/plugin architecture (`23 modular FastAPI domain APIRouters`), Open-Core extensions, REST API & security model | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [API](docs/API.md) · [CLI](docs/cli-reference.md) · [SECURITY.md](SECURITY.md) |
 
 ---

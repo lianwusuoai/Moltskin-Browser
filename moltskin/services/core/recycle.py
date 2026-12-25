@@ -440,31 +440,35 @@ def restore(
     return restore_meta
 
 
-def _purge_path(profile_id: str, row: sqlite3.Row) -> Path:
+def _purge_path(profile_id: str, row: sqlite3.Row, *, allow_record_only: bool = False) -> tuple[Path, bool]:
     profile = _profile_data(row)
     path = _profile_dir(profile_id, profile.get("user_data_dir"))
     identity = config.profile_directory_identity(path)
     if identity and profile.get("_directory_id", identity) != identity:
+        if allow_record_only:
+            # Foreign/replaced directory on disk: never touch or delete disk files,
+            # only drop the orphaned recycle-bin SQLite record (Issue #111).
+            return path, True
         raise _error(409, "PROFILE_CHANGED", "回收站原目录已被替换，未删除文件")
     if chromium_owns_directory(path):
         raise _error(409, "PROFILE_RUNNING", "请先关闭环境")
-    return path
+    return path, False
 
 
-def purge(profile_id: str) -> None:
+def purge(profile_id: str, *, allow_record_only: bool = False) -> dict[str, bool]:
     with db.session() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = _record(conn, profile_id)
-        _purge_path(profile_id, row)
+        _purge_path(profile_id, row, allow_record_only=allow_record_only)
         conn.execute("UPDATE trashed_profiles SET purge_started=1 WHERE id=?", (profile_id,))
 
     with db.session() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = _record(conn, profile_id)
-        path = _purge_path(profile_id, row)
+        path, skip_files = _purge_path(profile_id, row, allow_record_only=allow_record_only)
         if not row["purge_started"]:
             raise _error(409, "PROFILE_CHANGED", "回收站环境已更新，请刷新后重试。")
-        if path.exists():
+        if not skip_files and path.exists():
             try:
                 shutil.rmtree(path)
                 if path.exists():
@@ -472,10 +476,12 @@ def purge(profile_id: str) -> None:
             except OSError as exc:
                 raise _error(500, "PURGE_FAILED", "环境文件未完全删除，请检查目录权限后重试。") from exc
         conn.execute("DELETE FROM trashed_profiles WHERE id=?", (profile_id,))
-        _log(conn, "profile.purge", profile_id)
+        log_detail = {"record_only": True, "directory_replaced": True} if skip_files else None
+        _log(conn, "profile.purge", profile_id, log_detail)
+    return {"record_only": skip_files}
 
 
-def purge_many(profile_ids: list[str] | None = None) -> dict:
+def purge_many(profile_ids: list[str] | None = None, *, allow_record_only: bool = False) -> dict:
     """Permanently purge either the requested trashed profile IDs or the entire recycle bin."""
     if profile_ids is None:
         with db.session() as conn:
@@ -489,18 +495,26 @@ def purge_many(profile_ids: list[str] | None = None) -> dict:
                 seen.add(pid)
                 target_ids.append(pid)
     purged: list[str] = []
+    record_only: list[str] = []
     failed: list[dict] = []
     for pid in target_ids:
         try:
-            purge(pid)
+            res = purge(pid, allow_record_only=allow_record_only)
             purged.append(pid)
+            if res.get("record_only"):
+                record_only.append(pid)
         except HTTPException as exc:
             detail = exc.detail if isinstance(exc.detail, dict) else {"code": "PURGE_FAILED", "message": str(exc.detail)}
             failed.append({"id": pid, "code": detail.get("code", "PURGE_FAILED"), "message": detail.get("message", "永久删除失败")})
     if purged:
         with db.session() as conn:
-            _log(conn, "trash.purge_batch", None, {"count": len(purged), "failed": len(failed), "all": profile_ids is None})
-    return {"purged": purged, "failed": failed, "count": len(purged)}
+            _log(
+                conn,
+                "trash.purge_batch",
+                None,
+                {"count": len(purged), "record_only": len(record_only), "failed": len(failed), "all": profile_ids is None},
+            )
+    return {"purged": purged, "record_only": record_only, "failed": failed, "count": len(purged)}
 
 
 def restore_many(profile_ids: list[str]) -> dict:
