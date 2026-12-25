@@ -11,6 +11,7 @@
   <img src="https://img.shields.io/badge/内核-Chromium_159.0.8154.113-0f172a?style=flat-square" alt="Chromium 159.0.8154.113">
   <img src="https://img.shields.io/badge/运行平台-macOS_arm64_%7C_Windows_x64_%7C_Linux_x86__64-475569?style=flat-square" alt="运行平台">
   <a href="../../LICENSE"><img src="https://img.shields.io/badge/开源协议-MIT-16a34a?style=flat-square" alt="MIT"></a>
+  <a href="https://linux.do"><img src="https://img.shields.io/badge/开源社区-LINUX_DO-ffb003?style=flat-square&labelColor=1c1c1e" alt="LINUX DO"></a>
 </p>
 
 <p>
@@ -140,6 +141,8 @@ command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 </p>
 
 > **群规提示**：交流群仅限开源技术讨论（内核补丁、指纹隔离、Agent/MCP 接入与 Bug 反馈）。严禁推销代理/VPN、买卖账号、兜售第三方付费打包版或讨论违规用途。
+
+感谢 [LINUX DO](https://linux.do) 社区的开源分享精神与讨论反馈。
 
 ---
 

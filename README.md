@@ -11,6 +11,7 @@
   <img src="https://img.shields.io/badge/Chromium-159.0.8154.113-0f172a?style=flat-square" alt="Chromium 159.0.8154.113">
   <img src="https://img.shields.io/badge/OS-macOS_arm64_%7C_Windows_x64_%7C_Linux_x86__64-475569?style=flat-square" alt="OS">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-16a34a?style=flat-square" alt="MIT License"></a>
+  <a href="https://linux.do"><img src="https://img.shields.io/badge/Community-LINUX_DO-ffb003?style=flat-square&labelColor=1c1c1e" alt="LINUX DO"></a>
 </p>
 
 <p>
@@ -140,6 +141,8 @@ Join the **Moltskin Browser WeChat Group** for technical discussion and feedback
 </p>
 
 > **Group Rules**: Open-source technical discussion only (Chromium patches, fingerprint isolation, Agent/MCP workflows, and bug reports). Selling accounts, advertising proxies/VPNs, peddling paid repacks, or unlawful usage is strictly prohibited.
+
+Thanks to the [LINUX DO](https://linux.do) community for open-source discussion and feedback.
 
 ---
 
