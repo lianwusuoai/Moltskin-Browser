@@ -1214,7 +1214,6 @@
     "先在「我的跨境店铺」创建店铺窗口，即可在此测试和查看各店代理状态": "Tạo cửa sổ gian hàng tại \"Gian hàng xuyên biên giới của tôi\" trước để kiểm tra và xem trạng thái proxy từng shop tại đây",
     "先测连通": "Kiểm tra kết nối trước",
     "先看 IP 通不通，再进卖家后台": "Kiểm tra IP thông hay chưa trước khi vào Seller Central",
-    "免插件 · 不走代理 · 右键或地址栏一键整页翻译": "No extension · Direct host routing · Native right-click & address-bar translate",
     "免登录": "No Login Required",
     "入客户表": "Vào bảng khách",
     "全局与分组书签预设（启动窗口自动挂载书签栏）": "Dấu trang mẫu toàn cục & theo nhóm (tự gắn thanh dấu trang khi mở cửa sổ)",
@@ -1266,7 +1265,6 @@
     "全部立项阶段": "Tất cả giai đoạn chọn sản phẩm",
     "全部线索": "Tất cả đầu mối",
     "全部评级": "All Tiers",
-    "全部请求经本机转发并本地缓存，不消耗住宅代理流量": "All requests route through local host with SQLite cache, using zero proxy traffic",
     "全部账号窗口": "All Account Windows",
     "全部采集类型": "Tất cả loại thu thập",
     "全部重复": "Đều trùng",
@@ -5795,7 +5793,9 @@
     "，可核对请求头和网页读到的 UA。": ", để đối chiếu tiêu đề yêu cầu và UA mà trang web đọc được.",
     "，多账号高频并发易关联风控": ", chạy đồng thời nhiều tài khoản tần suất cao dễ bị liên kết rủi ro",
     "，当前支持 1 至": ", hiện hỗ trợ từ 1 đến",
-    "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", vui lòng chọn cùng phiên bản chính hoặc cao hơn. Khi thử nghiệm nhân cũ, hãy tạo hồ sơ mới."
+    "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", vui lòng chọn cùng phiên bản chính hoặc cao hơn. Khi thử nghiệm nhân cũ, hãy tạo hồ sơ mới.",
+    "免插件 · 跟随窗口代理 · 右键或地址栏一键整页翻译": "No extension · Follows profile proxy · Native right-click & address-bar translate",
+    "自动跟随当前窗口代理并本地缓存去重，防止真实 IP 泄露": "Routes via each profile's proxy with local SQLite cache to prevent host IP leaks"
   },
   "tpl": [
     [

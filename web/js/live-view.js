@@ -1017,7 +1017,7 @@ function openLiveViewport(profileId) {
     const btn = $("clearCacheBtn");
     btn.disabled = true;
     try {
-      const res = await api("/profiles/clear-cache", { method: "POST", body: "{}" });
+      const res = await api("/profiles/clear-cache", { method: "POST", body: JSON.stringify({ all_profiles: true }) });
       toast(`已清理 ${res.cleaned_profiles || 0} 个已关闭窗口缓存，释放 ${res.freed_mb ?? 0} MB（登录态已完整保留）`);
     } catch (err) {
       toast(err.message || "清理缓存失败", true);

@@ -271,18 +271,22 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
         raise BlockingIOError("此 Chromium 环境已被其他进程打开")
     if show_bookmark_bar and not headless:
         ensure_bookmark_bar_preference(profile_dir, enabled=True, overwrite_existing=False)
-    if native_translate_enabled and native_translate_script_url and native_translate_security_origin:
-        ensure_native_translate_preferences(
-            profile_dir,
-            enabled=True,
-            target_lang=native_translate_target_lang or "zh-CN",
-        )
+    native_tr_active = bool(
+        native_translate_enabled and native_translate_script_url and native_translate_security_origin
+    )
+    ensure_native_translate_preferences(
+        profile_dir,
+        enabled=native_tr_active,
+        target_lang=native_translate_target_lang or "zh-CN",
+    )
     if not headless and _host_platform_family() == "macos":
         macos_bundle.ensure_browser_app_branded(binary)
     args = [str(binary), f"--user-data-dir={profile_dir.absolute()}", "--no-first-run", "--no-default-browser-check"]
-    if native_translate_enabled and native_translate_script_url and native_translate_security_origin:
+    if native_tr_active:
         args.append(f"--translate-script-url={native_translate_script_url}")
         args.append(f"--translate-security-origin={native_translate_security_origin}")
+    else:
+        args.append("--disable-features=Translate,TranslateUI")
     if not headless:
         # Keep ui::Compositor and renderer frame production active at 60fps even when the external
         # browser window is 100% behind Moltskin on macOS/Windows (prevents occluded capture hangs).
@@ -436,15 +440,18 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
         args.append(f"--{SPEECH_VOICES_CAPABILITY}={browser_language or 'en-US'}")
     if speech_factory_only and SPEECH_FACTORY_ONLY_CAPABILITY in capabilities:
         args.append("--" + SPEECH_FACTORY_ONLY_CAPABILITY)
+    eff_user_agent = chromium_user_agent
+    if not eff_user_agent and (cross_os or target_family in ("android", "ios")) and brand_versions:
+        eff_user_agent = _default_target_reduced_ua(target_family, brand_versions[0]) or ""
     skip_redundant_ua = bool(
-        chromium_user_agent
+        eff_user_agent
         and not chromium_platform
         and brand_versions
         and BRAND_CAPABILITY in capabilities
-        and chromium_user_agent == _default_host_reduced_ua(brand_versions[0])
+        and eff_user_agent == _default_host_reduced_ua(brand_versions[0])
     )
-    if chromium_user_agent and not skip_redundant_ua:
-        args.append(f"--user-agent={chromium_user_agent}")
+    if eff_user_agent and not skip_redundant_ua:
+        args.append(f"--user-agent={eff_user_agent}")
     effective_window_size = browser_window_size
     screen_avail: str | None = None
     if chromium_screen:
@@ -562,21 +569,35 @@ def workbench_url(session_id: str) -> str:
     return f"http://127.0.0.1:{config.PORT}/workbench/{session_id}/{signature}"
 
 
-def _default_host_reduced_ua(reduced_version: str) -> str | None:
-    """Return Chrome's default reduced UA for the current host OS and version."""
-    family = _host_platform_family()
-    if family == "macos":
+def _default_target_reduced_ua(target_family: str, reduced_version: str) -> str | None:
+    """Return Chrome's default reduced UA for a target OS family and version."""
+    if target_family == "macos":
         os_token = "Macintosh; Intel Mac OS X 10_15_7"
-    elif family == "windows":
+    elif target_family == "windows":
         os_token = "Windows NT 10.0; Win64; x64"
-    elif family == "linux":
+    elif target_family == "linux":
         os_token = "X11; Linux x86_64"
+    elif target_family == "android":
+        return (
+            f"Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 "
+            f"(KHTML, like Gecko) Chrome/{reduced_version} Mobile Safari/537.36"
+        )
+    elif target_family == "ios":
+        return (
+            f"Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 "
+            f"(KHTML, like Gecko) CriOS/{reduced_version} Mobile/15E148 Safari/604.1"
+        )
     else:
         return None
     return (
         f"Mozilla/5.0 ({os_token}) AppleWebKit/537.36 "
         f"(KHTML, like Gecko) Chrome/{reduced_version} Safari/537.36"
     )
+
+
+def _default_host_reduced_ua(reduced_version: str) -> str | None:
+    """Return Chrome's default reduced UA for the current host OS and version."""
+    return _default_target_reduced_ua(_host_platform_family(), reduced_version)
 
 
 _APPLE_SILICON_DEFAULT_CORES: dict[str, int] = {

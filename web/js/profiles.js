@@ -285,7 +285,9 @@ async function applyGeneratedChromiumPreset(osFamily = null) {
     $("fPresetOsFamily").value, $("fChromiumVersion").value, $("fProxy").value, readEditorPreset(),
   ]);
   const before = selection();
-  const desiredNoiseMode = ($("fCanvasNoise")?.checked || $("fAudioNoise")?.checked) ? "isolation" : "stealth";
+  const prevCanvasChecked = Boolean($("fCanvasNoise")?.checked);
+  const prevAudioChecked = Boolean($("fAudioNoise")?.checked);
+  const desiredNoiseMode = (prevCanvasChecked || prevAudioChecked) ? "isolation" : "stealth";
   form.generatingPreset = true;
   $("fGenerateChromiumPreset").disabled = true;
   renderPresetAction();
@@ -316,6 +318,8 @@ async function applyGeneratedChromiumPreset(osFamily = null) {
       if (control.type === "checkbox") control.checked = Boolean(value);
       else control.value = String(value);
     }
+    if ($("fCanvasNoise") && !$("fCanvasNoise").disabled) $("fCanvasNoise").checked = prevCanvasChecked;
+    if ($("fAudioNoise") && !$("fAudioNoise").disabled) $("fAudioNoise").checked = prevAudioChecked;
     syncNoiseTierUi("f");
     validateUserAgent("f");
     toggleGeoCustomFields("f");

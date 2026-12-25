@@ -455,12 +455,16 @@ def _migrate_all_secrets(
     tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 
     if "proxies" in tables:
-        for proxy_id, password in conn.execute(
-            "SELECT id, password FROM proxies WHERE password IS NOT NULL AND password != ''"
-        ):
-            new_val, changed = _migrate_cipher_string(password, backup_key, target_key=target_key)
-            if changed:
-                conn.execute("UPDATE proxies SET password=? WHERE id=?", (new_val, proxy_id))
+        pxcols = {row[1] for row in conn.execute("PRAGMA table_info(proxies)")}
+        for col in ("password", "refresh_url"):
+            if col not in pxcols:
+                continue
+            for proxy_id, raw_val in conn.execute(
+                f"SELECT id, {col} FROM proxies WHERE {col} IS NOT NULL AND {col} != ''"
+            ):
+                new_val, changed = _migrate_cipher_string(raw_val, backup_key, target_key=target_key)
+                if changed:
+                    conn.execute(f"UPDATE proxies SET {col}=? WHERE id=?", (new_val, proxy_id))
 
     if "profiles" in tables:
         pcols = {row[1] for row in conn.execute("PRAGMA table_info(profiles)")}

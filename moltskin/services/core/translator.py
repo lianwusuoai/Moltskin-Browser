@@ -90,6 +90,7 @@ _CACHE_PRUNE_BATCH = 5_000
 
 _BING_LOCK = threading.Lock()
 _BING_SESSION: dict[str, Any] = {}
+_BING_PROXY_SESSIONS: dict[str, dict[str, Any]] = {}
 
 
 # ---------------------------------------------------------------------------
@@ -97,22 +98,69 @@ _BING_SESSION: dict[str, Any] = {}
 # ---------------------------------------------------------------------------
 
 
-def get_translate_token() -> str:
-    """Derive a dedicated translate-only token from the local API token.
+def get_translate_token(profile_id: str = "") -> str:
+    """Derive a dedicated translate-only token (optionally bound to *profile_id*).
 
     Never exposes the master API token to Chromium environment variables or
     command-line arguments.
     """
     master = security.get_token().encode("utf-8")
+    pid = str(profile_id or "").strip()
+    if pid:
+        sig = hmac.new(master, f"moltskin:native-translate:v1:{pid}".encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+        return f"mtr_{pid}.{sig}"
     digest = hmac.new(master, b"moltskin:native-translate:v1", hashlib.sha256).hexdigest()
     return f"mtr_{digest[:36]}"
 
 
-def verify_translate_token(candidate: str | None) -> bool:
+def parse_translate_token(candidate: str | None) -> tuple[bool, str]:
+    """Validate a translate token and return ``(is_valid, bound_profile_id)``."""
     raw = str(candidate or "").strip()
-    if not raw:
-        return False
-    return security.verify_token_constant_time(raw, get_translate_token())
+    if not raw or not raw.startswith("mtr_"):
+        return False, ""
+    if "." in raw:
+        pid, _, sig = raw[4:].partition(".")
+        if not pid or not sig or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", pid):
+            return False, ""
+        if security.verify_token_constant_time(raw, get_translate_token(pid)):
+            return True, pid
+        return False, ""
+    return security.verify_token_constant_time(raw, get_translate_token("")), ""
+
+
+def verify_translate_token(candidate: str | None) -> bool:
+    return parse_translate_token(candidate)[0]
+
+
+def resolve_profile_proxy_url(profile_id: str) -> tuple[bool, str | None]:
+    """Return ``(has_bound_proxy, proxy_url)`` for *profile_id* (fail-closed if proxy row missing)."""
+    from . import proxy_checker, secret_store
+
+    pid = str(profile_id or "").strip()
+    if not pid:
+        return False, None
+    with db.session() as conn:
+        prof = conn.execute("SELECT proxy_id FROM profiles WHERE id=?", (pid,)).fetchone()
+        if prof is None:
+            return False, None
+        px_id = str(prof["proxy_id"] or "").strip()
+        if not px_id:
+            return False, None
+        px = conn.execute(
+            "SELECT protocol, host, port, username, password FROM proxies WHERE id=?",
+            (px_id,),
+        ).fetchone()
+    if px is None:
+        raise RuntimeError("当前窗口绑定的代理记录不存在，已阻止翻译直连外发以防真实 IP 泄露")
+    pw = secret_store.decrypt(px["password"]) if px["password"] else None
+    px_url = proxy_checker._proxy_url(
+        str(px["protocol"] or "http"),
+        str(px["host"] or ""),
+        int(px["port"]),
+        px["username"],
+        pw,
+    )
+    return True, px_url
 
 
 # ---------------------------------------------------------------------------
@@ -310,26 +358,40 @@ def _google_lang(code: str) -> str:
     return raw
 
 
-def _get_bing_session(force_refresh: bool = False) -> dict[str, Any]:
+def _get_bing_session(force_refresh: bool = False, *, proxy_url: str | None = None) -> dict[str, Any]:
     now = time.monotonic()
     with _BING_LOCK:
-        if not force_refresh and _BING_SESSION.get("expires_at", 0) > now:
+        if proxy_url:
+            cached_px = _BING_PROXY_SESSIONS.get(proxy_url)
+            if not force_refresh and cached_px and cached_px.get("expires_at", 0) > now:
+                return dict(cached_px)
+        elif not force_refresh and _BING_SESSION.get("expires_at", 0) > now:
             return dict(_BING_SESSION)
 
-    # Try CN Bing direct first (works fast in Mainland China without VPN), then global Bing via system env proxy.
-    candidates: list[tuple[str, bool]] = [
-        ("https://cn.bing.com/translator", False),
-        ("https://www.bing.com/translator", True),
-    ]
+    if proxy_url:
+        # Strict profile-proxy isolation: NEVER fall back to direct network (`trust_env=False`).
+        candidates: list[tuple[str, bool]] = [
+            ("https://www.bing.com/translator", False),
+            ("https://cn.bing.com/translator", False),
+        ]
+    else:
+        # Try CN Bing direct first (works fast in Mainland China without VPN), then global Bing via system env proxy.
+        candidates = [
+            ("https://cn.bing.com/translator", False),
+            ("https://www.bing.com/translator", True),
+        ]
     last_err: Exception | None = None
     for url, trust_env in candidates:
         try:
-            with httpx.Client(
-                timeout=6.0,
-                follow_redirects=True,
-                headers={"User-Agent": _BROWSER_UA, "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"},
-                trust_env=trust_env,
-            ) as cli:
+            client_kw: dict[str, Any] = {
+                "timeout": 6.0,
+                "follow_redirects": True,
+                "headers": {"User-Agent": _BROWSER_UA, "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"},
+                "trust_env": False if proxy_url else trust_env,
+            }
+            if proxy_url:
+                client_kw["proxy"] = proxy_url
+            with httpx.Client(**client_kw) as cli:
                 resp = cli.get(url)
                 if resp.status_code != 200 or not resp.text:
                     continue
@@ -347,13 +409,19 @@ def _get_bing_session(force_refresh: bool = False) -> dict[str, Any]:
                     "key": m_params.group(1),
                     "token": m_params.group(2),
                     "cookies": dict(resp.cookies),
-                    "trust_env": trust_env,
+                    "trust_env": False if proxy_url else trust_env,
+                    "proxy_url": proxy_url,
                     "seq": 1,
                     "expires_at": time.monotonic() + 540.0,
                 }
                 with _BING_LOCK:
-                    _BING_SESSION.clear()
-                    _BING_SESSION.update(sess)
+                    if proxy_url:
+                        if len(_BING_PROXY_SESSIONS) > 64:
+                            _BING_PROXY_SESSIONS.clear()
+                        _BING_PROXY_SESSIONS[proxy_url] = dict(sess)
+                    else:
+                        _BING_SESSION.clear()
+                        _BING_SESSION.update(sess)
                 return sess
         except Exception as exc:  # noqa: BLE001
             last_err = exc
@@ -369,8 +437,13 @@ def _bing_post_chunk(
     client: httpx.Client | None = None,
 ) -> tuple[str, str]:
     with _BING_LOCK:
-        seq = int(_BING_SESSION.get("seq", 1))
-        _BING_SESSION["seq"] = seq + 1
+        px_key = sess.get("proxy_url")
+        if px_key and px_key in _BING_PROXY_SESSIONS:
+            seq = int(_BING_PROXY_SESSIONS[px_key].get("seq", 1))
+            _BING_PROXY_SESSIONS[px_key]["seq"] = seq + 1
+        else:
+            seq = int(_BING_SESSION.get("seq", 1))
+            _BING_SESSION["seq"] = seq + 1
 
     def _do(cli: httpx.Client) -> tuple[str, str]:
         resp = cli.post(
@@ -400,22 +473,31 @@ def _bing_post_chunk(
 
     if client is not None:
         return _do(client)
-    with httpx.Client(
-        timeout=8.0,
-        follow_redirects=True,
-        headers={
+    cli_kw: dict[str, Any] = {
+        "timeout": 8.0,
+        "follow_redirects": True,
+        "headers": {
             "User-Agent": _BROWSER_UA,
             "Referer": f"{sess['base']}/translator",
             "Origin": sess["base"],
         },
-        cookies=sess.get("cookies") or {},
-        trust_env=bool(sess.get("trust_env", False)),
-    ) as cli:
+        "cookies": sess.get("cookies") or {},
+        "trust_env": False if sess.get("proxy_url") else bool(sess.get("trust_env", False)),
+    }
+    if sess.get("proxy_url"):
+        cli_kw["proxy"] = sess["proxy_url"]
+    with httpx.Client(**cli_kw) as cli:
         return _do(cli)
 
 
-def _translate_bing(texts: list[str], target_lang: str, source_lang: str = "auto") -> tuple[list[str], str]:
-    sess = _get_bing_session(force_refresh=False)
+def _translate_bing(
+    texts: list[str],
+    target_lang: str,
+    source_lang: str = "auto",
+    *,
+    proxy_url: str | None = None,
+) -> tuple[list[str], str]:
+    sess = _get_bing_session(force_refresh=False, proxy_url=proxy_url)
     chunks: list[list[tuple[int, str]]] = []
     cur: list[tuple[int, str]] = []
     cur_len = 0
@@ -436,17 +518,20 @@ def _translate_bing(texts: list[str], target_lang: str, source_lang: str = "auto
     detected_lang = ""
 
     def _new_client(s: dict[str, Any]) -> httpx.Client:
-        return httpx.Client(
-            timeout=8.0,
-            follow_redirects=True,
-            headers={
+        kw: dict[str, Any] = {
+            "timeout": 8.0,
+            "follow_redirects": True,
+            "headers": {
                 "User-Agent": _BROWSER_UA,
                 "Referer": f"{s['base']}/translator",
                 "Origin": s["base"],
             },
-            cookies=s.get("cookies") or {},
-            trust_env=bool(s.get("trust_env", False)),
-        )
+            "cookies": s.get("cookies") or {},
+            "trust_env": False if proxy_url else bool(s.get("trust_env", False)),
+        }
+        if proxy_url:
+            kw["proxy"] = proxy_url
+        return httpx.Client(**kw)
 
     def _run_chunk(chunk: list[tuple[int, str]]) -> tuple[list[tuple[int, str]], str]:
         nonlocal sess
@@ -455,7 +540,7 @@ def _translate_bing(texts: list[str], target_lang: str, source_lang: str = "auto
             try:
                 out_txt, det = _bing_post_chunk(sess, joined, source_lang, target_lang, client=cli)
             except Exception:  # noqa: BLE001
-                sess = _get_bing_session(force_refresh=True)
+                sess = _get_bing_session(force_refresh=True, proxy_url=proxy_url)
                 with _new_client(sess) as cli2:
                     out_txt, det = _bing_post_chunk(sess, joined, source_lang, target_lang, client=cli2)
             parts = [p.strip() for p in re.split(r"\n{2,}", out_txt.strip())]
@@ -490,7 +575,13 @@ def _translate_bing(texts: list[str], target_lang: str, source_lang: str = "auto
     return results, detected_lang
 
 
-def _translate_google(texts: list[str], target_lang: str, source_lang: str = "auto") -> tuple[list[str], str]:
+def _translate_google(
+    texts: list[str],
+    target_lang: str,
+    source_lang: str = "auto",
+    *,
+    proxy_url: str | None = None,
+) -> tuple[list[str], str]:
     sl = _google_lang(source_lang)
     tl = _google_lang(target_lang)
     chunks: list[list[tuple[int, str]]] = []
@@ -509,12 +600,15 @@ def _translate_google(texts: list[str], target_lang: str, source_lang: str = "au
 
     results = list(texts)
     detected_lang = ""
-    with httpx.Client(
-        timeout=7.0,
-        follow_redirects=True,
-        headers={"User-Agent": _BROWSER_UA},
-        trust_env=True,
-    ) as cli:
+    cli_kw: dict[str, Any] = {
+        "timeout": 7.0,
+        "follow_redirects": True,
+        "headers": {"User-Agent": _BROWSER_UA},
+        "trust_env": False if proxy_url else True,
+    }
+    if proxy_url:
+        cli_kw["proxy"] = proxy_url
+    with httpx.Client(**cli_kw) as cli:
         for chunk in chunks:
             joined = "\n\n".join(item[1] for item in chunk)
             resp = cli.get(
@@ -548,13 +642,27 @@ def _translate_google(texts: list[str], target_lang: str, source_lang: str = "au
     return results, detected_lang
 
 
-def _translate_mymemory(texts: list[str], target_lang: str, source_lang: str = "auto") -> tuple[list[str], str]:
+def _translate_mymemory(
+    texts: list[str],
+    target_lang: str,
+    source_lang: str = "auto",
+    *,
+    proxy_url: str | None = None,
+) -> tuple[list[str], str]:
     sl = "en" if source_lang in ("", "auto", "und") else source_lang
     tl = normalize_target_lang(target_lang)
     if sl.lower() == tl.lower():
         return list(texts), sl
     results = list(texts)
-    with httpx.Client(timeout=6.0, follow_redirects=True, headers={"User-Agent": _BROWSER_UA}, trust_env=False) as cli:
+    cli_kw: dict[str, Any] = {
+        "timeout": 6.0,
+        "follow_redirects": True,
+        "headers": {"User-Agent": _BROWSER_UA},
+        "trust_env": False,
+    }
+    if proxy_url:
+        cli_kw["proxy"] = proxy_url
+    with httpx.Client(**cli_kw) as cli:
         for idx, raw in enumerate(texts):
             clean = re.sub(r"\r?\n+", " ", raw).strip()[:480]
             resp = cli.get(
@@ -573,7 +681,13 @@ def _translate_mymemory(texts: list[str], target_lang: str, source_lang: str = "
     return results, sl
 
 
-def _translate_llm(texts: list[str], target_lang: str, source_lang: str = "auto") -> tuple[list[str], str]:
+def _translate_llm(
+    texts: list[str],
+    target_lang: str,
+    source_lang: str = "auto",
+    *,
+    proxy_url: str | None = None,
+) -> tuple[list[str], str]:
     from . import agent_providers
 
     cfg = agent_providers.get_agent_config()
@@ -589,6 +703,9 @@ def _translate_llm(texts: list[str], target_lang: str, source_lang: str = "auto"
 
     lang_label = dict(SUPPORTED_TARGET_LANGS).get(normalize_target_lang(target_lang), target_lang)
     results = list(texts)
+    llm_cli_kw: dict[str, Any] = {"timeout": 25.0, "trust_env": False if proxy_url else True}
+    if proxy_url:
+        llm_cli_kw["proxy"] = proxy_url
 
     for start in range(0, len(texts), 25):
         batch = texts[start : start + 25]
@@ -613,7 +730,7 @@ def _translate_llm(texts: list[str], target_lang: str, source_lang: str = "auto"
                 "system": sys_prompt,
                 "messages": [{"role": "user", "content": user_payload}],
             }
-            with httpx.Client(timeout=25.0, trust_env=True) as cli:
+            with httpx.Client(**llm_cli_kw) as cli:
                 resp = cli.post(url, headers=headers, json=body)
                 if resp.status_code != 200:
                     raise RuntimeError(f"LLM HTTP {resp.status_code}: {resp.text[:160]}")
@@ -631,7 +748,7 @@ def _translate_llm(texts: list[str], target_lang: str, source_lang: str = "auto"
                     {"role": "user", "content": user_payload},
                 ],
             }
-            with httpx.Client(timeout=25.0, trust_env=True) as cli:
+            with httpx.Client(**llm_cli_kw) as cli:
                 resp = cli.post(url, headers=headers, json=body)
                 if resp.status_code != 200:
                     raise RuntimeError(f"LLM HTTP {resp.status_code}: {resp.text[:160]}")
@@ -657,8 +774,14 @@ def translate_batch(
     target_lang: str = "",
     source_lang: str = "auto",
     engine: str = "",
+    proxy_url: str | None = None,
+    strict_proxy: bool = False,
 ) -> dict[str, Any]:
     """Translate a list of text segments with SQLite caching and multi-engine fallback."""
+    from . import proxy_checker
+
+    if strict_proxy and not proxy_url:
+        raise RuntimeError("当前窗口代理不可用，已阻止翻译直连外发")
     cfg = get_translate_config()
     eff_target = normalize_target_lang(target_lang or cfg["target_lang"])
     eff_engine = str(engine or cfg["engine"] or "auto").strip().lower()
@@ -719,14 +842,20 @@ def translate_batch(
             ]
         translated_misses: list[str] | None = None
         errors: list[str] = []
-        for eng_name, fn in chain:
-            try:
-                translated_misses, detected_lang = fn(misses, eff_target, source_lang)
-                used_engine = eng_name
-                break
-            except Exception as exc:  # noqa: BLE001
-                errors.append(f"{eng_name}: {exc}")
-                continue
+        with proxy_checker.routed_proxy_url(proxy_url) as eff_proxy:
+            if strict_proxy and not eff_proxy:
+                raise RuntimeError("当前窗口代理通道建立失败，已阻止翻译直连外发")
+            for eng_name, fn in chain:
+                try:
+                    if eff_proxy:
+                        translated_misses, detected_lang = fn(misses, eff_target, source_lang, proxy_url=eff_proxy)
+                    else:
+                        translated_misses, detected_lang = fn(misses, eff_target, source_lang)
+                    used_engine = eng_name
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    errors.append(f"{eng_name}: {exc}")
+                    continue
         if translated_misses is None:
             raise RuntimeError("所有翻译通道均暂不可用（" + "；".join(errors[:3]) + "）")
 
@@ -754,9 +883,9 @@ def translate_batch(
 # ---------------------------------------------------------------------------
 
 
-def native_translate_script_url(port: int | None = None) -> str:
+def native_translate_script_url(port: int | None = None, *, profile_id: str = "") -> str:
     p = int(port or config.PORT)
-    return f"http://127.0.0.1:{p}/api/v1/native-translate/element.js?tk={get_translate_token()}"
+    return f"http://127.0.0.1:{p}/api/v1/native-translate/element.js?tk={get_translate_token(profile_id)}"
 
 
 def native_translate_security_origin(port: int | None = None) -> str:

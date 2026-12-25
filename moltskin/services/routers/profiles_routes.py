@@ -281,7 +281,7 @@ def create_chromium_fingerprint_preset(payload: ChromiumPresetRequest = Body(def
             proxy_exit_ip=px_exit_ip,
             exclude_signatures=exclude_counts or None,
             min_window_size=payload.min_window_size,
-            noise_mode=payload.noise_mode,
+            noise_mode=payload.noise_mode or "stealth",
         )
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "INVALID_PRESET_REQUEST", "message": str(exc)}) from exc
@@ -687,6 +687,9 @@ def randomize_chromium_profile(
     for sig in payload.exclude_signatures:
         if sig:
             exclude_counts[sig] = exclude_counts.get(sig, 0) + 1
+    existing_canvas = bool(row["chromium_canvas_noise"])
+    existing_audio = bool(row["chromium_audio_noise"])
+    eff_noise_mode = payload.noise_mode or ("isolation" if (existing_canvas or existing_audio) else "stealth")
     try:
         preset = chromium_presets.generate_chromium_preset(
             payload.os_family,
@@ -696,10 +699,14 @@ def randomize_chromium_profile(
             proxy_timezone=px_timezone,
             proxy_exit_ip=px_exit_ip,
             exclude_signatures=exclude_counts or None,
+            noise_mode=eff_noise_mode,
         )
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "INVALID_PRESET_REQUEST", "message": str(exc)}) from exc
     changes = {k: preset[k] for k in chromium_presets.PRESET_FIELDS}
+    if payload.noise_mode is None:
+        changes["chromium_canvas_noise"] = existing_canvas
+        changes["chromium_audio_noise"] = existing_audio
     row_locale_auto = int(row["locale_auto"]) if "locale_auto" in row.keys() and row["locale_auto"] is not None else 1
     if row_locale_auto == 0:
         changes.pop("browser_language", None)

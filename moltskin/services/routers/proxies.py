@@ -69,7 +69,16 @@ class BatchProxyAssignRequest(BaseModel):
     default_protocol: Literal["http", "https", "socks5"] = "http"
 
 
-def serialize_proxy(row: sqlite3.Row) -> dict[str, Any]:
+def _can_read_proxy_secrets(request: Request | None) -> bool:
+    if request is None:
+        return True
+    auth = getattr(getattr(request, "state", None), "auth", None)
+    if auth is None or auth.is_master:
+        return True
+    return bool({"admin", "browser-control", "vault"} & set(auth.scopes))
+
+
+def serialize_proxy(row: sqlite3.Row, *, include_refresh_url: bool = True) -> dict[str, Any]:
     try:
         chromium_proxy_server(row)
         compatible = True
@@ -100,7 +109,12 @@ def serialize_proxy(row: sqlite3.Row) -> dict[str, Any]:
         "ip_type_label": proxy_checker.IP_TYPE_LABELS.get(ip_type or "", "") if ip_type else None,
         "purity_score": purity_score,
         "usage_label": usage_label,
-        "refresh_url": (row["refresh_url"] if "refresh_url" in row_keys else "") or "",
+        "has_refresh_url": bool(proxy_checker.decrypt_refresh_url(row["refresh_url"] if "refresh_url" in row_keys else "")),
+        "refresh_url": (
+            proxy_checker.decrypt_refresh_url(row["refresh_url"] if "refresh_url" in row_keys else "")
+            if include_refresh_url
+            else ""
+        ),
         "auto_refresh": bool(row["auto_refresh"]) if "auto_refresh" in row_keys else False,
         "status": row["status"],
         "last_checked_at": row["last_checked_at"],
@@ -192,7 +206,7 @@ def _upsert_custom_proxy(
                 params.append(name.strip()[:80])
             if clean_refresh_url is not None:
                 updates.append("refresh_url=?")
-                params.append(clean_refresh_url)
+                params.append(proxy_checker.encrypt_refresh_url(clean_refresh_url))
             if auto_refresh is not None:
                 updates.append("auto_refresh=?")
                 params.append(int(bool(auto_refresh)))
@@ -216,7 +230,7 @@ def _upsert_custom_proxy(
             int(port),
             clean_user,
             encrypt(clean_pass),
-            clean_refresh_url or "",
+            proxy_checker.encrypt_refresh_url(clean_refresh_url),
             int(bool(auto_refresh)),
             ts,
             ts,
@@ -226,7 +240,8 @@ def _upsert_custom_proxy(
 
 
 @router.get("/api/v1/proxies")
-def list_proxies():
+def list_proxies(request: Request):
+    include_ref = _can_read_proxy_secrets(request)
     with db.session() as conn:
         rows = conn.execute(
             "SELECT px.*, (SELECT COUNT(*) FROM profiles p WHERE p.proxy_id = px.id) AS used_by "
@@ -234,7 +249,7 @@ def list_proxies():
         ).fetchall()
     data = []
     for row in rows:
-        item = serialize_proxy(row)
+        item = serialize_proxy(row, include_refresh_url=include_ref)
         item["used_by"] = row["used_by"]
         data.append(item)
     return {"data": data}
@@ -246,6 +261,7 @@ def create_proxy(payload: ProxyCreate):
         raise HTTPException(422, detail={"code": "INVALID_PROXY", "message": "协议必须是 http/https/socks5"})
     try:
         clean_refresh_url = proxy_checker.validate_refresh_url(payload.refresh_url)
+        encrypted_refresh_url = proxy_checker.encrypt_refresh_url(clean_refresh_url)
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "INVALID_REFRESH_URL", "message": str(exc)}) from exc
     proxy_id = new_id("px")
@@ -255,10 +271,10 @@ def create_proxy(payload: ProxyCreate):
             "INSERT INTO proxies(id, name, protocol, host, port, username, password, refresh_url, auto_refresh, "
             "status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'unchecked', ?, ?)",
             (proxy_id, payload.name, payload.protocol, payload.host, payload.port,
-             payload.username, encrypt(payload.password), clean_refresh_url, int(bool(payload.auto_refresh)), ts, ts),
+             payload.username, encrypt(payload.password), encrypted_refresh_url, int(bool(payload.auto_refresh)), ts, ts),
         )
     db.log("proxy.create", proxy_id, {"name": payload.name})
-    return {"data": {"id": proxy_id, "name": payload.name, "status": "unchecked", "refresh_url": clean_refresh_url, "auto_refresh": bool(payload.auto_refresh)}}
+    return {"data": {"id": proxy_id, "name": payload.name, "status": "unchecked", "has_refresh_url": bool(clean_refresh_url), "refresh_url": clean_refresh_url, "auto_refresh": bool(payload.auto_refresh)}}
 
 
 @router.post("/api/v1/proxies/bulk")
@@ -313,7 +329,7 @@ def update_proxy(proxy_id: str, payload: ProxyUpdate):
     fields = payload.model_dump(exclude_unset=True)
     if "refresh_url" in fields:
         try:
-            fields["refresh_url"] = proxy_checker.validate_refresh_url(fields["refresh_url"])
+            fields["refresh_url"] = proxy_checker.encrypt_refresh_url(fields["refresh_url"])
         except ValueError as exc:
             raise HTTPException(422, detail={"code": "INVALID_REFRESH_URL", "message": str(exc)}) from exc
     if "auto_refresh" in fields:
@@ -599,7 +615,7 @@ def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest):
                     if payload.refresh_url is not None:
                         try:
                             upd_parts.append("refresh_url=?")
-                            upd_vals.append(proxy_checker.validate_refresh_url(payload.refresh_url))
+                            upd_vals.append(proxy_checker.encrypt_refresh_url(payload.refresh_url))
                         except ValueError as exc:
                             raise HTTPException(422, detail={"code": "INVALID_REFRESH_URL", "message": str(exc)}) from exc
                     if payload.auto_refresh is not None:
@@ -710,8 +726,9 @@ def batch_assign_profile_proxies(payload: BatchProxyAssignRequest, request: Requ
     with db.session() as conn:
         conn.execute("BEGIN IMMEDIATE")
         if payload.mode == "one_to_one":
+            seen_one_to_one_px: set[str] = set()
             if parsed_lines:
-                for item in parsed_lines:
+                for line_idx, item in enumerate(parsed_lines, start=1):
                     px_id = _upsert_custom_proxy(
                         conn,
                         name=item["name"],
@@ -721,9 +738,29 @@ def batch_assign_profile_proxies(payload: BatchProxyAssignRequest, request: Requ
                         username=item["username"],
                         password=item["password"],
                     )
+                    if px_id in seen_one_to_one_px:
+                        raise HTTPException(
+                            422,
+                            detail={
+                                "code": "DUPLICATE_PROXY_IN_ONE_TO_ONE",
+                                "message": f"一对一独立分配模式下不允许重复的代理行（第 {line_idx} 行与前文重复），请去重后再试；如需共用请切换为「共用同一条代理」模式",
+                            },
+                        )
+                    seen_one_to_one_px.add(px_id)
                     assigned_proxy_ids.append(px_id)
             else:
-                for raw_px_id in dict.fromkeys(str(x).strip() for x in (payload.proxy_ids or []) if str(x).strip()):
+                for raw_entry in payload.proxy_ids or []:
+                    raw_px_id = str(raw_entry).strip()
+                    if not raw_px_id:
+                        continue
+                    if raw_px_id in seen_one_to_one_px:
+                        raise HTTPException(
+                            422,
+                            detail={
+                                "code": "DUPLICATE_PROXY_IN_ONE_TO_ONE",
+                                "message": f"一对一独立分配模式下不允许重复传入同一代理 ID（{raw_px_id}）",
+                            },
+                        )
                     px_row = conn.execute("SELECT * FROM proxies WHERE id=?", (raw_px_id,)).fetchone()
                     if px_row is None:
                         raise HTTPException(422, detail={"code": "INVALID_PROXY", "message": f"所选代理不存在：{raw_px_id}"})
@@ -731,6 +768,7 @@ def batch_assign_profile_proxies(payload: BatchProxyAssignRequest, request: Requ
                         chromium_proxy_server(px_row)
                     except ValueError as exc:
                         raise HTTPException(422, detail={"code": "INVALID_CHROMIUM_PROXY", "message": str(exc)}) from exc
+                    seen_one_to_one_px.add(raw_px_id)
                     assigned_proxy_ids.append(raw_px_id)
         elif payload.mode == "shared":
             if parsed_lines:

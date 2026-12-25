@@ -1214,7 +1214,6 @@
     "先在「我的跨境店铺」创建店铺窗口，即可在此测试和查看各店代理状态": "Crea primero un perfil de tienda en «Mis tiendas transfronterizas» para probar y supervisar el estado del proxy aquí",
     "先测连通": "Probar antes",
     "先看 IP 通不通，再进卖家后台": "Comprueba el estado de la IP antes de abrir Seller Central",
-    "免插件 · 不走代理 · 右键或地址栏一键整页翻译": "No extension · Direct host routing · Native right-click & address-bar translate",
     "免登录": "No Login Required",
     "入客户表": "En tabla de clientes",
     "全局与分组书签预设（启动窗口自动挂载书签栏）": "Preajustes de marcadores globales y por grupo (se cargan automáticamente al iniciar)",
@@ -1266,7 +1265,6 @@
     "全部立项阶段": "Todas las etapas del proyecto",
     "全部线索": "Todos los leads",
     "全部评级": "All Tiers",
-    "全部请求经本机转发并本地缓存，不消耗住宅代理流量": "All requests route through local host with SQLite cache, using zero proxy traffic",
     "全部账号窗口": "All Account Windows",
     "全部采集类型": "Todos los tipos de extracción",
     "全部重复": "Todos duplicados",
@@ -5795,7 +5793,9 @@
     "，可核对请求头和网页读到的 UA。": ", para verificar los encabezados de solicitud y el UA leído por la página.",
     "，多账号高频并发易关联风控": ", la concurrencia de alta frecuencia entre múltiples cuentas conlleva riesgo de detección por vinculación",
     "，当前支持 1 至": ", actualmente admite de 1 a",
-    "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", selecciona la misma versión principal o una más reciente. Crea un nuevo perfil para probar núcleos anteriores."
+    "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", selecciona la misma versión principal o una más reciente. Crea un nuevo perfil para probar núcleos anteriores.",
+    "免插件 · 跟随窗口代理 · 右键或地址栏一键整页翻译": "No extension · Follows profile proxy · Native right-click & address-bar translate",
+    "自动跟随当前窗口代理并本地缓存去重，防止真实 IP 泄露": "Routes via each profile's proxy with local SQLite cache to prevent host IP leaks"
   },
   "tpl": [
     [

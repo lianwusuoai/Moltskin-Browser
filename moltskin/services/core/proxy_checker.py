@@ -1119,9 +1119,34 @@ def validate_refresh_url(raw_url: str | None) -> str:
     return clean
 
 
+def encrypt_refresh_url(raw_url: str | None) -> str:
+    """Validate and encrypt a dynamic-proxy refresh URL before storing in SQLite."""
+    from .secret_store import encrypt
+
+    clean = validate_refresh_url(raw_url)
+    if not clean:
+        return ""
+    return encrypt(clean) or ""
+
+
+def decrypt_refresh_url(stored: str | None) -> str:
+    """Decrypt a stored refresh URL (transparently accepting legacy plaintext URLs)."""
+    from .secret_store import decrypt
+
+    raw = str(stored or "").strip()
+    if not raw:
+        return ""
+    if raw.lower().startswith(("http://", "https://")):
+        return raw
+    try:
+        return (decrypt(raw) or "").strip()
+    except ValueError:
+        return ""
+
+
 def trigger_proxy_refresh(refresh_url: str, *, timeout: float = 8.0) -> dict[str, Any]:
     """Call a dynamic proxy vendor's rotation URL safely (SSRF-checked, no redirects)."""
-    clean_url = validate_refresh_url(refresh_url)
+    clean_url = validate_refresh_url(decrypt_refresh_url(refresh_url))
     if not clean_url:
         raise ValueError("尚未配置代理刷新 URL")
     parsed = urlsplit(clean_url)

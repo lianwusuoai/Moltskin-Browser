@@ -35,6 +35,7 @@ _PROFILE_ID_TOKEN_RE = re.compile(r"^pf_[A-Za-z0-9_-]+$")
 _PROFILE_COLLECTION_SEGMENTS = frozenset({
     "batch",
     "batch-async",
+    "batch-proxy",
     "clear-cache",
     "daily-check",
     "reorder",
@@ -347,6 +348,21 @@ def required_scope_for_request(method: str, path: str) -> str:
     ):
         return "evaluate"
 
+    # 5b. BitBrowser / AdsPower compatibility endpoints (including AdsPower GET mutations like /browser/stop)
+    if path.startswith("/api/v1/compat/bitbrowser/"):
+        if path == "/api/v1/compat/bitbrowser/config":
+            return "read-only" if is_read else "admin"
+        if path == "/api/v1/compat/bitbrowser/status" and is_read:
+            return "read-only"
+        return "browser-control"
+
+    if path.startswith("/api/v1/compat/adspower/"):
+        if path == "/api/v1/compat/adspower/config":
+            return "read-only" if is_read else "admin"
+        if path == "/api/v1/compat/adspower/config-status" and is_read:
+            return "read-only"
+        return "browser-control"
+
     # 6. Read-only access to non-secret endpoints
     if is_read:
         if path.startswith("/api/v1/export/"):
@@ -357,17 +373,7 @@ def required_scope_for_request(method: str, path: str) -> str:
     if path.startswith("/api/v1/kernels"):
         return "update"
 
-    # 8. Browser control, BitBrowser/AdsPower compat ops, social-ops, schedules, scraper, ai-web, ecommerce, proxies, groups
-    if path.startswith("/api/v1/compat/bitbrowser/"):
-        if path == "/api/v1/compat/bitbrowser/config":
-            return "admin"
-        return "browser-control"
-
-    if path.startswith("/api/v1/compat/adspower/"):
-        if path == "/api/v1/compat/adspower/config":
-            return "admin"
-        return "browser-control"
-
+    # 8. Browser control, social-ops, schedules, scraper, ai-web, ecommerce, proxies, groups
     if path == "/api/v1/default-browser/launch":
         return "browser-control"
 

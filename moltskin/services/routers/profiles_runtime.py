@@ -286,9 +286,18 @@ def selftest_file(name: str):
 @router.post("/api/v1/profiles/clear-cache")
 def clear_profiles_cache(request: Request, payload: dict[str, Any] | None = None):
     """Safely delete disposable Chromium disk caches for stopped profiles while preserving Cookies & logins."""
-    body = payload or {}
+    body = payload if isinstance(payload, dict) else {}
+    all_profiles = body.get("all_profiles") is True
     req_ids = body.get("profile_ids")
     target_ids = {str(x).strip() for x in req_ids if str(x).strip()} if isinstance(req_ids, list) and req_ids else None
+    if not all_profiles and not target_ids:
+        raise HTTPException(
+            422,
+            detail={
+                "code": "EMPTY_PROFILES",
+                "message": "请传入非空的 profile_ids 列表；如需清理全部已关闭环境缓存，请显式传入 all_profiles=true",
+            },
+        )
     allowed = security.allowed_profile_ids_for_auth(getattr(request.state, "auth", None))
     if allowed is not None:
         if target_ids is None:

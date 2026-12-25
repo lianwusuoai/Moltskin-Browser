@@ -398,7 +398,7 @@ def _resolve_adspower_proxy(conn: sqlite3.Connection, cfg: Any, ts: str) -> tupl
     user = str(cfg.get("proxy_user") or "").strip() or None
     pw = str(cfg.get("proxy_password") or "") or None
     try:
-        refresh_url = proxy_checker.validate_refresh_url(cfg.get("refresh_url"))
+        encrypted_refresh_url = proxy_checker.encrypt_refresh_url(cfg.get("refresh_url"))
     except ValueError as exc:
         return None, False, str(exc)
     existing = conn.execute(
@@ -411,7 +411,7 @@ def _resolve_adspower_proxy(conn: sqlite3.Connection, cfg: Any, ts: str) -> tupl
     conn.execute(
         "INSERT INTO proxies(id, name, protocol, host, port, username, password, refresh_url, status, created_at, updated_at) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unchecked', ?, ?)",
-        (px_id, f"{host}:{port}", proto, host, port, user, encrypt(pw) if pw else None, refresh_url, ts, ts),
+        (px_id, f"{host}:{port}", proto, host, port, user, encrypt(pw) if pw else None, encrypted_refresh_url, ts, ts),
     )
     return px_id, True, None
 

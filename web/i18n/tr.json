@@ -1214,7 +1214,6 @@
     "先在「我的跨境店铺」创建店铺窗口，即可在此测试和查看各店代理状态": "Proxy durumunu burada test etmek ve izlemek için önce \"Sınır Ötesi Mağazalarım\" bölümünde bir mağaza profili oluşturun",
     "先测连通": "Önce Test Et",
     "先看 IP 通不通，再进卖家后台": "Satıcı Paneli'ni açmadan önce IP durumunu kontrol edin",
-    "免插件 · 不走代理 · 右键或地址栏一键整页翻译": "No extension · Direct host routing · Native right-click & address-bar translate",
     "免登录": "No Login Required",
     "入客户表": "Müşteri tablosuna",
     "全局与分组书签预设（启动窗口自动挂载书签栏）": "Genel ve grup yer imi ön ayarları (başlatmada otomatik eklenir)",
@@ -1266,7 +1265,6 @@
     "全部立项阶段": "Tüm akış aşamaları",
     "全部线索": "Tüm adaylar",
     "全部评级": "All Tiers",
-    "全部请求经本机转发并本地缓存，不消耗住宅代理流量": "All requests route through local host with SQLite cache, using zero proxy traffic",
     "全部账号窗口": "All Account Windows",
     "全部采集类型": "Tüm veri çekme türleri",
     "全部重复": "Tümü yinelenen",
@@ -5795,7 +5793,9 @@
     "，可核对请求头和网页读到的 UA。": ", istek üstbilgilerini ve sayfada okunan UA'yı doğrulamak için.",
     "，多账号高频并发易关联风控": ", yüksek sıklıklı çoklu hesap eşzamanlılığı ilişkilendirme riski taşır",
     "，当前支持 1 至": ", şu anda 1 ila",
-    "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", aynı ana sürümü veya daha yenisini seçin. Eski çekirdekleri test etmek için yeni bir profil oluşturun."
+    "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", aynı ana sürümü veya daha yenisini seçin. Eski çekirdekleri test etmek için yeni bir profil oluşturun.",
+    "免插件 · 跟随窗口代理 · 右键或地址栏一键整页翻译": "No extension · Follows profile proxy · Native right-click & address-bar translate",
+    "自动跟随当前窗口代理并本地缓存去重，防止真实 IP 泄露": "Routes via each profile's proxy with local SQLite cache to prevent host IP leaks"
   },
   "tpl": [
     [

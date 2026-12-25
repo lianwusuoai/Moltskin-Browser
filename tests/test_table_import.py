@@ -389,12 +389,25 @@ def test_bitbrowser_and_adspower_json_and_base64_cookie_migration(api):
     assert commit_res["cookies_imported"] == 1
     assert commit_res["proxies_created"] == 1
 
-    # Verify cookies & OS persisted cleanly on disk; stale imported UA defaults to
-    # empty ("follow current kernel") unless keep_imported_ua=True (Issue #108).
+    # Verify cookies & OS persisted cleanly on disk; stale imported UA (Chrome/135) is
+    # stripped unless keep_imported_ua=True (Issue #108), while cross-OS targets receive
+    # an up-to-date target-OS UA so UA never contradicts Sec-CH-UA-Platform (Issue #114).
+    from moltskin._platforms import current as host_platform
+
     p1_id = commit_res["created_profiles"][0]["id"]
+    p2_id = commit_res["created_profiles"][1]["id"]
     with db.session() as conn:
         p1 = conn.execute("SELECT * FROM profiles WHERE id=?", (p1_id,)).fetchone()
-    assert p1["chromium_user_agent"] == ""
+        p2 = conn.execute("SELECT * FROM profiles WHERE id=?", (p2_id,)).fetchone()
+    assert "Chrome/135.0.0.0" not in p1["chromium_user_agent"]
+    if host_platform.family == "windows":
+        assert p1["chromium_user_agent"] == ""
+    else:
+        assert "Windows NT 10.0" in p1["chromium_user_agent"]
+    if host_platform.family == "macos":
+        assert p2["chromium_user_agent"] == ""
+    else:
+        assert "Macintosh" in p2["chromium_user_agent"]
     assert p1["chromium_platform"].startswith("windows:")
     assert prev_data["summary"]["ignored_ua_rows"] == 1
     loaded_cookies = cookie_store.read_cookies(Path(p1["user_data_dir"]), engine="chromium")

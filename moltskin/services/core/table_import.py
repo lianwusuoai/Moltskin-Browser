@@ -2314,7 +2314,12 @@ def commit_table(
 
                 template_random_os = profile_defaults.hardware_random_os_family(saved_defaults)
                 use_template_random = bool(template_random_os)
-                should_draw_preset = bool(randomize_fingerprint or use_template_random)
+                row_cross_os_needs_preset = bool(
+                    item.os_family
+                    and not item.user_agent
+                    and chromium_presets.resolve_os_family(item.os_family) != chromium_presets.host_platform.family
+                )
+                should_draw_preset = bool(randomize_fingerprint or use_template_random or row_cross_os_needs_preset)
                 preset: dict[str, Any] = {}
                 if should_draw_preset:
                     effective_os = (
@@ -2422,17 +2427,27 @@ def commit_table(
                             "browser_window_size": window_size,
                         }
                     )
+                    cross_os_preset_ua = (
+                        (preset.get("chromium_user_agent") or "")
+                        if preset.get("cross_os_simulated")
+                        else ""
+                    )
                     if use_template_random:
-                        # Global template random mode: leave chromium_user_agent empty by default
-                        # so profiles track the live Chromium kernel unless the user explicitly
-                        # opted to keep an imported UA (keep_imported_ua=True).
+                        # Global template random mode: leave chromium_user_agent empty on same-OS
+                        # so profiles track the live Chromium kernel, but populate preset UA when
+                        # cross-OS simulated (e.g. Windows profile on macOS host — Issue #114).
                         if item.user_agent:
                             explicit_kwargs["chromium_user_agent"] = item.user_agent
+                        elif cross_os_preset_ua:
+                            explicit_kwargs["chromium_user_agent"] = cross_os_preset_ua
                     else:
                         if item.user_agent:
                             explicit_kwargs["chromium_user_agent"] = item.user_agent
-                        explicit_kwargs["chromium_canvas_noise"] = bool(preset.get("chromium_canvas_noise", True))
-                        explicit_kwargs["chromium_audio_noise"] = bool(preset.get("chromium_audio_noise", True))
+                        elif cross_os_preset_ua:
+                            explicit_kwargs["chromium_user_agent"] = cross_os_preset_ua
+                        if randomize_fingerprint:
+                            explicit_kwargs["chromium_canvas_noise"] = bool(preset.get("chromium_canvas_noise", False))
+                            explicit_kwargs["chromium_audio_noise"] = bool(preset.get("chromium_audio_noise", False))
                         # Let preset auto-enable geo/webrtc ONLY when global template left them at standard.
                         if saved_defaults.get("geolocation", "standard") == "standard" and preset.get("geolocation"):
                             explicit_kwargs["geolocation"] = preset["geolocation"]

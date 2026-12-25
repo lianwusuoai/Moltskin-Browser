@@ -14,17 +14,27 @@ from ..core import translator
 router = APIRouter()
 
 
+def _require_native_translate_enabled() -> None:
+    if not translator.get_translate_config().get("enabled", True):
+        raise HTTPException(
+            403,
+            detail={"code": "TRANSLATE_DISABLED", "message": "原生整页翻译已关闭，拒绝外发翻译请求"},
+        )
+
+
 @router.get("/translate_a/l")
 def get_chrome_translate_language_list(key: str = ""):
     """Serve Chromium's native `TranslateLanguageList` endpoint locally (zero Google calls)."""
     if not translator.verify_translate_token(key):
         raise HTTPException(401, detail={"code": "UNAUTHORIZED", "message": "无效的翻译访问令牌"})
+    _require_native_translate_enabled()
     return translator.render_chrome_language_list()
 
 
 @router.get("/api/v1/native-translate/element.js")
 def get_native_translate_element_js():
     """Serve Chromium's native Translate Isolated-World `element.js` shim."""
+    _require_native_translate_enabled()
     js_body = translator.render_native_element_js()
     return Response(
         content=js_body,
@@ -37,8 +47,10 @@ def get_native_translate_element_js():
 async def translate_native_batch(request: Request):
     """Batch-translate page text segments for Chromium's native Translate Isolated World.
 
-    Accepts both `application/json` and CORS-simple `text/plain;charset=UTF-8` JSON bodies.
+    Accepts both `application/json` and CORS-simple `text/plain;charset=UTF-8` JSON bodies,
+    and routes outbound network requests strictly through the requesting profile's bound proxy.
     """
+    _require_native_translate_enabled()
     raw_body = await request.body()
     try:
         payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
@@ -46,6 +58,15 @@ async def translate_native_batch(request: Request):
         raise HTTPException(422, detail={"code": "INVALID_JSON", "message": "请求体必须是合法 JSON"}) from exc
     if not isinstance(payload, dict):
         raise HTTPException(422, detail={"code": "INVALID_JSON", "message": "请求体必须为对象"})
+
+    tr_key = request.headers.get("x-moltskin-translate-key", "") or request.query_params.get("tk", "")
+    token_pid = ""
+    if tr_key:
+        ok_tok, token_pid = translator.parse_translate_token(tr_key)
+        if not ok_tok:
+            raise HTTPException(401, detail={"code": "UNAUTHORIZED", "message": "无效的翻译访问令牌"})
+    else:
+        token_pid = str(payload.get("profile_id") or "").strip()
 
     raw_texts = payload.get("texts")
     if not isinstance(raw_texts, list):
@@ -55,12 +76,19 @@ async def translate_native_batch(request: Request):
     target_lang = str(payload.get("target_lang") or "").strip()
     engine = str(payload.get("engine") or "").strip()
     try:
+        strict_px, px_url = (
+            await asyncio.to_thread(translator.resolve_profile_proxy_url, token_pid)
+            if token_pid
+            else (False, None)
+        )
         result = await asyncio.to_thread(
             translator.translate_batch,
             texts,
             target_lang=target_lang,
             source_lang=source_lang,
             engine=engine,
+            proxy_url=px_url,
+            strict_proxy=strict_px,
         )
         origin = request.headers.get("origin", "")
         headers = {"Vary": "Origin"}
