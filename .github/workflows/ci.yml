@@ -121,7 +121,7 @@ jobs:
         shell: pwsh
         run: |
           python scripts/ci_fetch_kernel.py `
-            --version 159.0.8154.59 `
+            --version 159.0.8154.113 `
             --cache-dir "$HOME/moltskin-ci-kernels" `
             --dest-dir "$env:RUNNER_TEMP/moltskin-chromium"
       - name: 20-Surface Fingerprint Benchmark (Windows Chromium 159)

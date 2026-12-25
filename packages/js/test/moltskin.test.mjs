@@ -23,10 +23,7 @@ test("catalog loads and matches recommended Chromium 159", () => {
   assert.match(VERSION, /^\d+\.\d+\.\d+/);
   const catalog = loadCatalog();
   assert.ok(catalog.length >= 1);
-  assert.equal(
-    recommendedKernelVersion(),
-    process.platform === "win32" ? "159.0.8154.59" : "159.0.8154.113",
-  );
+  assert.equal(recommendedKernelVersion(), "159.0.8154.113");
 });
 
 test("resolveProxy passes plain proxies directly and bridges authenticated proxies", async () => {

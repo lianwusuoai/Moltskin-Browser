@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.0.19 — 2026-12-25
+
+### `v118` (`40/40`) Anti-Detect Kernel (FingerprintJS Zero-Tamper, Retina DPR, Factory TTS, Structured D3D11 HLSL), Native Chrome Translate (Proxy-Isolated), CC-Switch AI Provider Hub, Batch Ops Trio & AdsPower Local API Bridge (`Issues #64, #99, #105–#117`)
+
+> **Community Thanks**: Sincere thanks to **[@jayck88](https://github.com/jayck88)** for comprehensive kernel, fingerprint, RBAC, proxy, and migration audits across **Issues #99 & #105–#117**, and to **[@IF-CZM](https://github.com/IF-CZM)** for requesting zero-extension native Chrome full-page translation (**Issue #64**).
+
+- **Chromium `159.0.8154.113` `v118` (`40/40`) Stealth Kernel & FingerprintJS Zero-Tamper (`Issues #99, #105, #106, #109, #110`)**:
+  - **Retina / HiDPI DPR Fix (`0008`, `#109`, `#110`)**: Fixed `LocalFrame::DevicePixelRatio()` double-multiplying host DSF under `use-zoom-for-dsf`, ensuring `@2` presets on Retina Macs emit exact `devicePixelRatio === 2.0` (`5120×2880`) instead of `4.0`.
+  - **19 Google Chrome Cloud TTS Voices & Factory-Only Speech Pruning (`0009`, `#99`, `#110`)**: Added the 19 standard `localService=false` `Google ...` cloud voices shipped by official desktop Chrome (`browser_name: "Chrome 159.0.0"`, `anomaly_score: 0`), plus opt-in `--moltskin-speech-factory-only` (`40th` native capability) to hide non-factory installed host voices on same-OS macOS profiles.
+  - **On-Demand Widevine CDM Default (`#110`)**: Switched `widevine_cdm_mode` default to `"off"` so unsigned VMP service-certificate fallbacks never trigger FingerprintJS Pro deterministic `anti_detect_browser` rules on general profiles (remains one-click toggleable for DRM video streaming).
+  - **Structured Cross-OS D3D11 HLSL & Desktop `maxTouchPoints=0` (`0005`, `0008`, `#105`, `#106`)**: Upgraded `BuildDynamicD3D11Hlsl()` to emit input/uniform/sampler-dependent valid HLSL (`Texture2D`/`SamplerState`, `PS_INPUT`, `dx_ViewScale`/`dx_ViewAdjust`, GLSL→HLSL statement translation) instead of static `float4(0,0,0,1)` stubs, and normalized `navigator.maxTouchPoints = 0` across all simulated desktop targets (`windows`, `macos`, `linux`) even on touchscreen hosts.
+- **Native Chrome Full-Page Translation with Per-Profile Proxy Isolation (`Issues #64, #113`)**:
+  - Enabled zero-extension Chrome native full-page translation (address-bar icon, right-click menu, native bubble, **Replace** & **Bilingual** modes, SQLite translation cache, and Bing / Google / MyMemory / configured LLM engines) without altering `navigator.language` or `Accept-Language`.
+  - **Clean Disable & Proxy-Isolated Fail-Closed Routing (`#113`)**: Disabling native translate actively writes `translate.enabled = false` into `Default/Preferences`, passes `--disable-features=Translate,TranslateUI`, and gates `/translate_a/l`, `/element.js`, and `/batch` with `403 TRANSLATE_DISABLED`. Signed per-profile tokens (`mtr_<profile_id>.<hmac>`) route all outbound translation requests through each window's bound proxy (`trust_env=False`, fail-closed `502` with zero direct host IP fallback).
+- **CC-Switch AI Provider Hub & Side Agent Chat UX**:
+  - Added multi-provider API configuration profiles (**Import API-Key** tab) with one-click switching, preset vendor templates, connection probing, relay retry, and custom floating composer popovers (`#agentComposerPop`).
+  - Upgraded Side Agent chat bubbles with relative timestamps, copy & `↩` turn rewind/edit (`POST /api/v1/agent/rewind`), assistant regenerate & elapsed/model footer, persisted collapsible reasoning trace, code-block copy buttons, and clickable `#serial` window chips.
+- **Batch Operations Trio, Extension Auto-Mount, Dynamic Proxy Refresh & AdsPower Bridge (`Issues #107, #108, #111, #112, #114–#117`)**:
+  - **Batch Ops Trio (`#115`, `#117`)**: Added main-table batch proxy assignment (`one_to_one` with strict duplicate-line/`proxy_id` rejection `422 DUPLICATE_PROXY_IN_ONE_TO_ONE`, `shared`, `direct`), batch tags/group/startup URLs, and safe cache cleanup preserving Cookies/LocalStorage (requiring explicit `profile_ids` or `all_profiles: true`, `#117`).
+  - **Extension Auto-Mount, Proxy Refresh Encryption & AdsPower Compat RBAC (`#116`)**: Added `auto_mount` for extensions across all new-profile flows (excluding Personal Browser), dynamic proxy rotation URLs Fernet-encrypted at rest in SQLite (with passphrase backup migration and `read-only` token redaction), exit-IP duplicate warnings, and AdsPower Local API v1 compatibility routes + opt-in loopback bridge (`browser-control` / `evaluate` RBAC enforced before `read-only`, plus `batch-proxy` profile ACL).
+  - **Migration, Fingerprint Noise Preservation & Recycle Bin Escape Hatch (`#107`, `#108`, `#111`, `#112`, `#114`)**: Prioritized `id` / `user_id` over `acc_id` on AdsPower imports (`#107`); dropped stale imported UAs by default (`#108`) while automatically populating target-OS UAs on cross-OS imports and launch-time fallback (`#114`); preserved individual Canvas/Audio noise toggles across `randomize-chromium` & `reset-fingerprint` (`#112`); and added `allow_record_only=true` to clear orphaned recycle-bin records when on-disk directories were replaced (`#111`).
+
 ## 1.0.18 — 2026-12-24
 
 ### Chromium `159.0.8154.113` Security Rebase (`252` CVE Fixes), Red-Team C++ Stealth Hardening (`v117`), Default Profile Isolation & 1,863-Tuple macOS Hardware Pool (`Issues #54, #70, #74, #79, #81, #84–#98, #100`)
