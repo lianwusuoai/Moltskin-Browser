@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import queue
+import re
 import threading
 import time
 from typing import Any, Callable, Iterator
@@ -52,6 +53,7 @@ from .agent_providers import (  # noqa: F401
     AGENT_PROVIDERS,
     DEEPSEEK_BASE_URL,
     DEEPSEEK_MODELS,
+    PROVIDER_PRESETS,
     SETTING_API_KEY,
     SETTING_INPUT_MODE,
     SETTING_MODE,
@@ -71,8 +73,10 @@ from .agent_providers import (  # noqa: F401
     _openai_chat_url,
     _provider_models_with_custom,
     _should_trust_env,
+    clear_provider_config,
     create_custom_provider,
     delete_custom_provider,
+    duplicate_provider,
     fetch_provider_models,
     get_agent_config,
     resolve_model_target,
@@ -569,6 +573,58 @@ def _build_anthropic_request_payload(messages: list[dict[str, Any]], model: str)
 
 
 
+_TRANSIENT_RETRY_DELAYS = (0.8, 1.8)
+_PERMANENT_ERR_TOKENS = (
+    "invalid_api_key",
+    "incorrect api key",
+    "unauthorized",
+    "authentication",
+    "insufficient_quota",
+    "insufficient balance",
+    "quota exceeded",
+    "余额不足",
+    "额度不足",
+    "无效的令牌",
+    "model_not_found",
+    "does not exist",
+)
+_TRANSIENT_ERR_TOKENS = (
+    "temporarily overloaded",
+    "overloaded",
+    "please retry",
+    "try again",
+    "bad gateway",
+    "service unavailable",
+    "gateway timeout",
+    "too many requests",
+    "rate limit",
+    "rate_limit",
+    "upstream connect error",
+    "server_error",
+    "internal server error",
+    "繁忙",
+    "稍后重试",
+)
+
+
+def _is_transient_upstream_error(message: str, status_code: int = 0) -> bool:
+    low = (message or "").lower()
+    if any(tok in low for tok in _PERMANENT_ERR_TOKENS):
+        return False
+    if status_code in (408, 429, 500, 502, 503, 504, 520, 522, 524):
+        return True
+    return any(tok in low for tok in _TRANSIENT_ERR_TOKENS)
+
+
+def _omits_sampling_temperature(model_name: str) -> bool:
+    leaf = (model_name or "").strip().lower().rsplit("/", 1)[-1]
+    if "reasoner" in leaf:
+        return True
+    if leaf.startswith(("o1", "o3", "o4", "codex")):
+        return True
+    return bool(re.match(r"^gpt-[5-9](?:\b|[-.])", leaf))
+
+
 def _extract_api_error_message(obj: Any) -> str:
     """Extract an upstream error message embedded inside an HTTP 200 JSON or SSE payload."""
     if not isinstance(obj, dict):
@@ -657,88 +713,116 @@ def _stream_anthropic_messages(
                     "arguments": args_str,
                 }
 
-    try:
-        with httpx.Client(timeout=httpx.Timeout(95.0, connect=15.0), trust_env=_should_trust_env(base_url)) as client:
-            with client.stream(
-                "POST",
-                _anthropic_messages_url(base_url),
-                headers={
-                    "x-api-key": api_key,
-                    "anthropic-version": "2023-06-01",
-                    "content-type": "application/json",
-                },
-                json=payload,
-            ) as resp:
-                if resp.status_code >= 400:
-                    raw_err = resp.read().decode("utf-8", errors="replace")
-                    try:
-                        msg = json.loads(raw_err).get("error", {}).get("message") or raw_err[:240]
-                    except Exception:  # noqa: BLE001
-                        msg = raw_err[:240]
-                    raise AgentError(f"{provider_name} API 错误 (HTTP {resp.status_code})：{msg}")
-
-                ctype = (resp.headers.get("content-type") or "").lower()
-                if "application/json" in ctype:
-                    raw_body = resp.read().decode("utf-8", errors="replace").strip()
-                    try:
-                        parsed_body = json.loads(raw_body)
-                    except ValueError as exc:
-                        raise AgentError(f"{provider_name} 返回了非 JSON 响应：{raw_body[:180]}") from exc
-                    yield from _consume_anthropic_json(parsed_body)
-                else:
-                    for line in resp.iter_lines():
-                        if cancel_event.is_set():
-                            raise AgentError("已手动停止当前 Agent 任务")
-                        if not line:
-                            continue
-                        if not line.startswith("data:"):
-                            if not line.startswith(("event:", ":")) and len(non_sse_lines) < 12:
-                                non_sse_lines.append(line.strip())
-                            continue
-                        data_str = line[5:].strip()
-                        if not data_str or data_str == "[DONE]":
-                            continue
+    for attempt in range(len(_TRANSIENT_RETRY_DELAYS) + 1):
+        content_parts.clear()
+        reasoning_parts.clear()
+        tool_map.clear()
+        usage_in = 0
+        usage_out = 0
+        non_sse_lines.clear()
+        last_status = 0
+        try:
+            with httpx.Client(timeout=httpx.Timeout(95.0, connect=15.0), trust_env=_should_trust_env(base_url)) as client:
+                with client.stream(
+                    "POST",
+                    _anthropic_messages_url(base_url),
+                    headers={
+                        "x-api-key": api_key,
+                        "anthropic-version": "2023-06-01",
+                        "content-type": "application/json",
+                    },
+                    json=payload,
+                ) as resp:
+                    last_status = resp.status_code
+                    if resp.status_code >= 400:
+                        raw_err = resp.read().decode("utf-8", errors="replace")
                         try:
-                            chunk = json.loads(data_str)
-                        except json.JSONDecodeError:
-                            continue
-                        err_msg = _extract_api_error_message(chunk)
-                        if err_msg:
-                            raise AgentError(f"{provider_name} 接口流式错误：{err_msg}")
-                        ev_type = chunk.get("type")
-                        if ev_type == "message_start":
-                            u = (chunk.get("message") or {}).get("usage") or {}
-                            if u.get("input_tokens"):
-                                usage_in = int(u["input_tokens"])
-                        elif ev_type == "message_delta":
-                            u = chunk.get("usage") or {}
-                            if u.get("output_tokens"):
-                                usage_out = int(u["output_tokens"])
-                        elif ev_type == "content_block_start":
-                            idx = int(chunk.get("index", 0))
-                            cb = chunk.get("content_block") or {}
-                            if cb.get("type") == "tool_use":
-                                tool_map[idx] = {
-                                    "id": str(cb.get("id") or f"toolu_{uuid.uuid4().hex[:10]}"),
-                                    "name": str(cb.get("name") or ""),
-                                    "arguments": "",
-                                }
-                        elif ev_type == "content_block_delta":
-                            idx = int(chunk.get("index", 0))
-                            delta = chunk.get("delta") or {}
-                            dtype = delta.get("type")
-                            if dtype == "text_delta" and delta.get("text"):
-                                content_parts.append(delta["text"])
-                                yield {"type": "text", "delta": delta["text"]}
-                            elif dtype == "thinking_delta" and delta.get("thinking"):
-                                reasoning_parts.append(delta["thinking"])
-                                yield {"type": "reasoning", "delta": delta["thinking"]}
-                            elif dtype == "input_json_delta" and delta.get("partial_json") and idx in tool_map:
-                                tool_map[idx]["arguments"] += delta["partial_json"]
-                        elif ev_type == "message_stop":
-                            break
-    except httpx.HTTPError as exc:
-        raise AgentError(f"网络请求 {provider_name} 失败：{exc}") from exc
+                            msg = json.loads(raw_err).get("error", {}).get("message") or raw_err[:240]
+                        except Exception:  # noqa: BLE001
+                            msg = raw_err[:240]
+                        raise AgentError(f"{provider_name} API 错误 (HTTP {resp.status_code})：{msg}")
+
+                    ctype = (resp.headers.get("content-type") or "").lower()
+                    if "application/json" in ctype:
+                        raw_body = resp.read().decode("utf-8", errors="replace").strip()
+                        try:
+                            parsed_body = json.loads(raw_body)
+                        except ValueError as exc:
+                            raise AgentError(f"{provider_name} 返回了非 JSON 响应：{raw_body[:180]}") from exc
+                        yield from _consume_anthropic_json(parsed_body)
+                    else:
+                        for line in resp.iter_lines():
+                            if cancel_event.is_set():
+                                raise AgentError("已手动停止当前 Agent 任务")
+                            if not line:
+                                continue
+                            if not line.startswith("data:"):
+                                if not line.startswith(("event:", ":")) and len(non_sse_lines) < 12:
+                                    non_sse_lines.append(line.strip())
+                                continue
+                            data_str = line[5:].strip()
+                            if not data_str or data_str == "[DONE]":
+                                continue
+                            try:
+                                chunk = json.loads(data_str)
+                            except json.JSONDecodeError:
+                                continue
+                            err_msg = _extract_api_error_message(chunk)
+                            if err_msg:
+                                raise AgentError(f"{provider_name} 接口流式错误：{err_msg}")
+                            ev_type = chunk.get("type")
+                            if ev_type == "message_start":
+                                u = (chunk.get("message") or {}).get("usage") or {}
+                                if u.get("input_tokens"):
+                                    usage_in = int(u["input_tokens"])
+                            elif ev_type == "message_delta":
+                                u = chunk.get("usage") or {}
+                                if u.get("output_tokens"):
+                                    usage_out = int(u["output_tokens"])
+                            elif ev_type == "content_block_start":
+                                idx = int(chunk.get("index", 0))
+                                cb = chunk.get("content_block") or {}
+                                if cb.get("type") == "tool_use":
+                                    tool_map[idx] = {
+                                        "id": str(cb.get("id") or f"toolu_{uuid.uuid4().hex[:10]}"),
+                                        "name": str(cb.get("name") or ""),
+                                        "arguments": "",
+                                    }
+                            elif ev_type == "content_block_delta":
+                                idx = int(chunk.get("index", 0))
+                                delta = chunk.get("delta") or {}
+                                dtype = delta.get("type")
+                                if dtype == "text_delta" and delta.get("text"):
+                                    content_parts.append(delta["text"])
+                                    yield {"type": "text", "delta": delta["text"]}
+                                elif dtype == "thinking_delta" and delta.get("thinking"):
+                                    reasoning_parts.append(delta["thinking"])
+                                    yield {"type": "reasoning", "delta": delta["thinking"]}
+                                elif dtype == "input_json_delta" and delta.get("partial_json") and idx in tool_map:
+                                    tool_map[idx]["arguments"] += delta["partial_json"]
+                            elif ev_type == "message_stop":
+                                break
+            break
+        except httpx.HTTPError as exc:
+            can_retry = attempt < len(_TRANSIENT_RETRY_DELAYS) and not content_parts and not tool_map and not cancel_event.is_set()
+            if can_retry:
+                if cancel_event.wait(_TRANSIENT_RETRY_DELAYS[attempt]):
+                    raise AgentError("已手动停止当前 Agent 任务") from exc
+                continue
+            raise AgentError(f"网络请求 {provider_name} 失败：{exc}") from exc
+        except AgentError as exc:
+            can_retry = (
+                attempt < len(_TRANSIENT_RETRY_DELAYS)
+                and not content_parts
+                and not tool_map
+                and not cancel_event.is_set()
+                and _is_transient_upstream_error(str(exc), last_status)
+            )
+            if can_retry:
+                if cancel_event.wait(_TRANSIENT_RETRY_DELAYS[attempt]):
+                    raise AgentError("已手动停止当前 Agent 任务") from exc
+                continue
+            raise
 
     if not content_parts and not reasoning_parts and not tool_map and non_sse_lines:
         raw_fallback = "\n".join(non_sse_lines).strip()
@@ -816,9 +900,7 @@ def stream_deepseek_completion(
     }
     if target["provider"] in ("deepseek", "openai", "openrouter", "qwen", "moonshot", "gemini"):
         payload["stream_options"] = {"include_usage": True}
-    lower_m = eff_model.lower()
-    is_reasoning_only = lower_m.startswith(("o1", "o3", "o4")) or "reasoner" in lower_m
-    if not is_reasoning_only:
+    if not _omits_sampling_temperature(eff_model):
         payload["temperature"] = 0.2
 
     headers = {"Authorization": f"Bearer {eff_key}", "Content-Type": "application/json"}
@@ -909,64 +991,92 @@ def stream_deepseek_completion(
             yield from _consume_openai_chunk(chunk)
 
     chat_urls = _candidate_openai_chat_urls(target["base_url"])
-    try:
-        with httpx.Client(timeout=httpx.Timeout(90.0, connect=15.0), trust_env=_should_trust_env(target["base_url"])) as client:
-            for url_idx, chat_url in enumerate(chat_urls):
-                has_fallback_url = url_idx + 1 < len(chat_urls)
-                non_sse_lines.clear()
-                with client.stream(
-                    "POST",
-                    chat_url,
-                    headers=headers,
-                    json=payload,
-                ) as resp:
-                    if resp.status_code >= 400:
-                        if has_fallback_url and resp.status_code in (404, 405):
-                            resp.read()
-                            continue
-                        raw_err = resp.read().decode("utf-8", errors="replace")
-                        try:
-                            err_obj = json.loads(raw_err).get("error")
-                            msg = err_obj.get("message") if isinstance(err_obj, dict) else (str(err_obj) if err_obj else raw_err[:240])
-                        except Exception:  # noqa: BLE001
-                            msg = raw_err[:240]
-                        raise AgentError(f"{prov_name} API 错误 (HTTP {resp.status_code})：{msg}")
+    for attempt in range(len(_TRANSIENT_RETRY_DELAYS) + 1):
+        content_parts.clear()
+        reasoning_parts.clear()
+        tool_map.clear()
+        usage_in = 0
+        usage_out = 0
+        non_sse_lines.clear()
+        last_status = 0
+        try:
+            with httpx.Client(timeout=httpx.Timeout(90.0, connect=15.0), trust_env=_should_trust_env(target["base_url"])) as client:
+                for url_idx, chat_url in enumerate(chat_urls):
+                    has_fallback_url = url_idx + 1 < len(chat_urls)
+                    non_sse_lines.clear()
+                    with client.stream(
+                        "POST",
+                        chat_url,
+                        headers=headers,
+                        json=payload,
+                    ) as resp:
+                        last_status = resp.status_code
+                        if resp.status_code >= 400:
+                            if has_fallback_url and resp.status_code in (404, 405):
+                                resp.read()
+                                continue
+                            raw_err = resp.read().decode("utf-8", errors="replace")
+                            try:
+                                err_obj = json.loads(raw_err).get("error")
+                                msg = err_obj.get("message") if isinstance(err_obj, dict) else (str(err_obj) if err_obj else raw_err[:240])
+                            except Exception:  # noqa: BLE001
+                                msg = raw_err[:240]
+                            raise AgentError(f"{prov_name} API 错误 (HTTP {resp.status_code})：{msg}")
 
-                    ctype = (resp.headers.get("content-type") or "").lower()
-                    if "text/event-stream" in ctype:
-                        yield from _consume_sse_lines(resp.iter_lines())
-                        break
+                        ctype = (resp.headers.get("content-type") or "").lower()
+                        if "text/event-stream" in ctype:
+                            yield from _consume_sse_lines(resp.iter_lines())
+                            break
 
-                    raw_body = resp.read().decode("utf-8", errors="replace").strip()
-                    low_head = raw_body[:64].lower()
-                    if "text/html" in ctype or low_head.startswith(("<!doctype", "<html")):
+                        raw_body = resp.read().decode("utf-8", errors="replace").strip()
+                        low_head = raw_body[:64].lower()
+                        if "text/html" in ctype or low_head.startswith(("<!doctype", "<html")):
+                            if has_fallback_url:
+                                continue
+                            raise AgentError(
+                                f"{prov_name} 接口返回了 HTML 网页而非 OpenAI 对话格式（请检查 Base URL 是否缺少 /v1）：{raw_body[:160]}"
+                            )
+                        if raw_body.startswith("{"):
+                            try:
+                                parsed_obj = json.loads(raw_body)
+                            except ValueError as exc:
+                                raise AgentError(f"{prov_name} 返回了无法解析的 JSON 响应：{raw_body[:180]}") from exc
+                            err_msg = _extract_api_error_message(parsed_obj)
+                            if err_msg:
+                                raise AgentError(f"{prov_name} API 错误：{err_msg}")
+                            if isinstance(parsed_obj, dict) and isinstance(parsed_obj.get("choices"), list) and parsed_obj["choices"]:
+                                yield from _consume_openai_chunk(parsed_obj)
+                                break
+                            raise AgentError(f"{prov_name} 返回了非标准 JSON 响应（缺少 choices 字段）：{raw_body[:200]}")
+                        if "data:" in raw_body:
+                            yield from _consume_sse_lines(iter(raw_body.splitlines()))
+                            break
                         if has_fallback_url:
                             continue
                         raise AgentError(
-                            f"{prov_name} 接口返回了 HTML 网页而非 OpenAI 对话格式（请检查 Base URL 是否缺少 /v1）：{raw_body[:160]}"
+                            f"{prov_name} 接口返回了非 OpenAI 对话格式（HTTP {resp.status_code}，{ctype or 'unknown'}）：{raw_body[:180]}"
                         )
-                    if raw_body.startswith("{"):
-                        try:
-                            parsed_obj = json.loads(raw_body)
-                        except ValueError as exc:
-                            raise AgentError(f"{prov_name} 返回了无法解析的 JSON 响应：{raw_body[:180]}") from exc
-                        err_msg = _extract_api_error_message(parsed_obj)
-                        if err_msg:
-                            raise AgentError(f"{prov_name} API 错误：{err_msg}")
-                        if isinstance(parsed_obj, dict) and isinstance(parsed_obj.get("choices"), list) and parsed_obj["choices"]:
-                            yield from _consume_openai_chunk(parsed_obj)
-                            break
-                        raise AgentError(f"{prov_name} 返回了非标准 JSON 响应（缺少 choices 字段）：{raw_body[:200]}")
-                    if "data:" in raw_body:
-                        yield from _consume_sse_lines(iter(raw_body.splitlines()))
-                        break
-                    if has_fallback_url:
-                        continue
-                    raise AgentError(
-                        f"{prov_name} 接口返回了非 OpenAI 对话格式（HTTP {resp.status_code}，{ctype or 'unknown'}）：{raw_body[:180]}"
-                    )
-    except httpx.HTTPError as exc:
-        raise AgentError(f"网络请求 {prov_name} 失败：{exc}") from exc
+            break
+        except httpx.HTTPError as exc:
+            can_retry = attempt < len(_TRANSIENT_RETRY_DELAYS) and not content_parts and not tool_map and not cancel_event.is_set()
+            if can_retry:
+                if cancel_event.wait(_TRANSIENT_RETRY_DELAYS[attempt]):
+                    raise AgentError("已手动停止当前 Agent 任务") from exc
+                continue
+            raise AgentError(f"网络请求 {prov_name} 失败：{exc}") from exc
+        except AgentError as exc:
+            can_retry = (
+                attempt < len(_TRANSIENT_RETRY_DELAYS)
+                and not content_parts
+                and not tool_map
+                and not cancel_event.is_set()
+                and _is_transient_upstream_error(str(exc), last_status)
+            )
+            if can_retry:
+                if cancel_event.wait(_TRANSIENT_RETRY_DELAYS[attempt]):
+                    raise AgentError("已手动停止当前 Agent 任务") from exc
+                continue
+            raise
 
     if not content_parts and not reasoning_parts and not tool_map and non_sse_lines:
         raw_fallback = "\n".join(non_sse_lines).strip()
@@ -1208,14 +1318,18 @@ def distill_window_sop_via_llm(
                     {"role": "user", "content": user_content},
                 ],
             }
-            if not eff_model.lower().startswith(("o1", "o3", "o4")):
+            if not _omits_sampling_temperature(eff_model):
                 payload["temperature"] = 0.2
-            resp = client.post(
-                _openai_chat_url(target["base_url"]),
-                headers={"Authorization": f"Bearer {eff_key}", "Content-Type": "application/json"},
-                json=payload,
-            )
-            if resp.status_code >= 400:
+            resp = None
+            for cand_url in _candidate_openai_chat_urls(target["base_url"]):
+                resp = client.post(
+                    cand_url,
+                    headers={"Authorization": f"Bearer {eff_key}", "Content-Type": "application/json"},
+                    json=payload,
+                )
+                if resp.status_code not in (404, 405):
+                    break
+            if resp is None or resp.status_code >= 400:
                 return ""
             choices = resp.json().get("choices") or []
             text = str((choices[0].get("message") or {}).get("content") or "").strip() if choices else ""
@@ -2179,19 +2293,21 @@ class AgentOrchestrator:
                     vision_notice_sent = True
 
                 assistant_msg: dict[str, Any] | None = None
-                emitted_any = False
+                emitted_committed = False
                 try:
                     for ev in completion_fn(
                         wire_msgs, model=model, api_key=api_key, cancel_event=ev_flag
                     ):
                         if ev["type"] == "_assistant_done":
                             assistant_msg = ev["message"]
+                            emitted_committed = True
                         else:
-                            emitted_any = True
+                            if ev["type"] != "reasoning":
+                                emitted_committed = True
                             yield _sse(ev)
                 except AgentError as exc:
                     if (
-                        not emitted_any
+                        not emitted_committed
                         and vision_enabled
                         and vision_meta["hydrated_images"] > 0
                         and agent_vision.is_vision_unsupported_error(str(exc))

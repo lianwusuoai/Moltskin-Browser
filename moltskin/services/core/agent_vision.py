@@ -229,7 +229,9 @@ def model_vision_support(provider: str, model: str) -> str:
         return "no"
 
     # Known mainstream multimodal families
-    if leaf.startswith(("gpt-4o", "gpt-4.1", "gpt-4.5", "gpt-5", "gpt-4-turbo", "chatgpt-4o", "o4-mini")):
+    if leaf.startswith(("gpt-4o", "gpt-4.1", "gpt-4.5", "gpt-4-turbo", "chatgpt-4o", "o4-mini")) or re.match(
+        r"^gpt-[5-9](?:\b|[-.])", leaf
+    ):
         return "yes"
     if leaf in ("o1", "o3", "o4") or leaf.startswith(("o1-20", "o3-20", "o3-pro", "o4-20")):
         return "yes"

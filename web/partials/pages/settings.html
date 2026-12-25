@@ -704,56 +704,122 @@
             </div>
             <div class="panel-body">
               <div class="ai-cfg-wrap">
-                <div class="ai-cfg-box">
-                  <div class="ai-cfg-field">
-                    <label class="ai-cfg-label" for="sAgentProvider">模型服务商</label>
-                    <div style="display:flex;gap:6px">
-                      <select class="select" id="sAgentProvider" style="flex:1;min-width:0"></select>
-                      <button class="btn small" type="button" id="sAddCustomProviderBtn" style="flex:none;white-space:nowrap" title="新增一个自定义 OpenAI / Anthropic 兼容接口供应商">+ 新增接口</button>
+                <!-- CC-Switch 风格供应商与中转线路切换台 -->
+                <div class="ai-sw-hub" id="sProviderSwitchHub">
+                  <div class="ai-sw-bar">
+                    <div class="ai-sw-title-group">
+                      <span class="ai-sw-title">供应商与线路切换台</span>
+                      <span class="ai-sw-count" id="sProviderCountBadge">已接入线路</span>
                     </div>
-                  </div>
-                  <div class="ai-cfg-field">
-                    <label class="ai-cfg-label" for="sDeepseekModel">默认模型</label>
-                    <select class="select" id="sDeepseekModel"></select>
-                  </div>
-                  <div class="ai-cfg-field" id="sAgentCustomNameWrap" hidden>
-                    <label class="ai-cfg-label" for="sAgentCustomName">
-                      <span>供应商名称</span>
-                      <button type="button" id="sDeleteCustomProviderBtn" hidden style="font-size:11.5px;font-weight:500;color:#ef4444;background:none;border:0;padding:0;cursor:pointer">删除此接口</button>
-                    </label>
-                    <input class="input" id="sAgentCustomName" maxlength="48" spellcheck="false" placeholder="例如 中转站 A / 本地 Ollama / 公司网关">
-                  </div>
-                  <div class="ai-cfg-field" id="sAgentCustomProtoWrap" hidden>
-                    <label class="ai-cfg-label" for="sAgentCustomProtocol">兼容协议</label>
-                    <select class="select" id="sAgentCustomProtocol">
-                      <option value="openai">OpenAI 兼容（/v1/chat/completions）</option>
-                      <option value="anthropic">Anthropic 兼容（/v1/messages）</option>
-                    </select>
-                  </div>
-                  <div class="ai-cfg-field full" id="sAgentCustomModelWrap" hidden>
-                    <label class="ai-cfg-label" for="sAgentCustomModel">自定义模型名称（Model ID）</label>
-                    <input class="input" id="sAgentCustomModel" dir="ltr" spellcheck="false" placeholder="例如 gpt-4o / claude-sonnet-4-20250514 / ep-2026xxxx / qwen-max">
-                  </div>
-                  <div class="ai-cfg-field">
-                    <label class="ai-cfg-label" for="sAgentBaseUrl">接口地址（Base URL）</label>
-                    <div style="display:flex;gap:6px">
-                      <input class="input" id="sAgentBaseUrl" dir="ltr" spellcheck="false" placeholder="https://api.deepseek.com" style="flex:1;min-width:0">
-                      <button class="btn small" type="button" id="sFetchModelsBtn" style="flex:none;white-space:nowrap">拉取模型</button>
-                    </div>
-                  </div>
-                  <div class="ai-cfg-field" id="sAgentKeyField">
-                    <label class="ai-cfg-label" for="sDeepseekKey" id="sAgentKeyLabel">
-                      <span>API Key</span>
-                      <span class="ai-enc-tag">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-                        <span>Fernet 加密</span>
-                      </span>
-                    </label>
-                    <div class="ai-key-wrap">
-                      <input class="input" id="sDeepseekKey" type="password" dir="ltr" spellcheck="false" autocomplete="new-password" placeholder="sk-…（留空保持已存密钥）">
-                      <button type="button" class="ai-key-eye" id="sDeepseekKeyToggle" title="显示/隐藏密钥" aria-label="显示/隐藏密钥">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                    <div class="ai-sw-bar-btns">
+                      <button class="btn small" type="button" id="sSpeedtestAllBtn" title="并发测试所有已配置线路的连通性与延迟">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                        <span>全部测速</span>
                       </button>
+                      <button class="btn small primary" type="button" id="sOpenPresetBtn" title="从预设库一键接入官方、中转聚合站或本地模型">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                        <span>添加供应商 / 中转</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="ai-preset-drawer" id="sPresetDrawer" hidden>
+                    <div class="ai-preset-head">
+                      <div class="ai-preset-tabs" id="sPresetCatTabs" role="tablist">
+                        <button type="button" class="ai-preset-tab active" data-preset-cat="all">全部预设</button>
+                        <button type="button" class="ai-preset-tab" data-preset-cat="official">官方直连</button>
+                        <button type="button" class="ai-preset-tab" data-preset-cat="relay">聚合与中转站</button>
+                        <button type="button" class="ai-preset-tab" data-preset-cat="local">本地部署</button>
+                      </div>
+                      <button type="button" class="btn small ghost" id="sClosePresetBtn">收起</button>
+                    </div>
+                    <div class="ai-preset-grid" id="sPresetGrid"></div>
+                  </div>
+
+                  <div class="ai-pcard-list" id="sProviderCardsList"></div>
+                </div>
+
+                <!-- 可折叠线路参数编辑器（保留全部兼容 DOM ID） -->
+                <div class="ai-editor-wrap" id="sProviderEditorWrap">
+                  <div class="ai-editor-head" id="sProviderEditorHead">
+                    <div class="ai-editor-title">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                      <span>接口参数配置</span>
+                      <span class="ai-editor-target" id="sEditorTargetPill">DeepSeek</span>
+                    </div>
+                    <button type="button" class="btn small ghost" id="sToggleEditorBtn" aria-expanded="true">展开参数编辑</button>
+                  </div>
+
+                  <div class="ai-editor-body" id="sProviderEditorBody">
+                    <div class="ai-cfg-box">
+                      <div class="ai-cfg-field">
+                        <label class="ai-cfg-label" for="sAgentProvider">模型服务商</label>
+                        <div style="display:flex;gap:6px">
+                          <select class="select" id="sAgentProvider" style="flex:1;min-width:0"></select>
+                          <button class="btn small" type="button" id="sAddCustomProviderBtn" style="flex:none;white-space:nowrap" title="新增一个自定义 OpenAI / Anthropic 兼容接口供应商">+ 新增接口</button>
+                        </div>
+                      </div>
+                      <div class="ai-cfg-field">
+                        <label class="ai-cfg-label" for="sDeepseekModel">默认模型</label>
+                        <select class="select" id="sDeepseekModel"></select>
+                      </div>
+                      <div class="ai-cfg-field" id="sAgentCustomNameWrap" hidden>
+                        <label class="ai-cfg-label" for="sAgentCustomName">
+                          <span>供应商名称</span>
+                          <button type="button" id="sDeleteCustomProviderBtn" hidden style="font-size:11.5px;font-weight:500;color:#ef4444;background:none;border:0;padding:0;cursor:pointer">删除此接口</button>
+                        </label>
+                        <input class="input" id="sAgentCustomName" maxlength="48" spellcheck="false" placeholder="例如 中转站 A / 本地 Ollama / 公司网关">
+                      </div>
+                      <div class="ai-cfg-field" id="sAgentCustomProtoWrap" hidden>
+                        <label class="ai-cfg-label" for="sAgentCustomProtocol">兼容协议</label>
+                        <select class="select" id="sAgentCustomProtocol">
+                          <option value="openai">OpenAI 兼容（/v1/chat/completions）</option>
+                          <option value="anthropic">Anthropic 兼容（/v1/messages）</option>
+                        </select>
+                      </div>
+                      <div class="ai-cfg-field full" id="sAgentCustomModelWrap" hidden>
+                        <label class="ai-cfg-label" for="sAgentCustomModel">自定义模型名称（Model ID）</label>
+                        <input class="input" id="sAgentCustomModel" dir="ltr" spellcheck="false" placeholder="例如 gpt-4o / claude-sonnet-4-20250514 / ep-2026xxxx / qwen-max">
+                      </div>
+                      <div class="ai-cfg-field">
+                        <label class="ai-cfg-label" for="sAgentBaseUrl">接口地址（Base URL）</label>
+                        <div style="display:flex;gap:6px">
+                          <input class="input" id="sAgentBaseUrl" dir="ltr" spellcheck="false" placeholder="https://api.deepseek.com" style="flex:1;min-width:0">
+                          <button class="btn small" type="button" id="sFetchModelsBtn" style="flex:none;white-space:nowrap">拉取模型</button>
+                        </div>
+                      </div>
+                      <div class="ai-cfg-field" id="sAgentKeyField">
+                        <label class="ai-cfg-label" for="sDeepseekKey" id="sAgentKeyLabel">
+                          <span>API Key</span>
+                          <span class="ai-enc-tag">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                            <span>Fernet 加密</span>
+                          </span>
+                        </label>
+                        <div class="ai-key-wrap">
+                          <input class="input" id="sDeepseekKey" type="password" dir="ltr" spellcheck="false" autocomplete="new-password" placeholder="sk-…（留空保持已存密钥）">
+                          <button type="button" class="ai-key-eye" id="sDeepseekKeyToggle" title="显示/隐藏密钥" aria-label="显示/隐藏密钥">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="ai-cfg-foot">
+                      <span class="hint" id="sAgentTestResult" style="flex:1 1 220px">切换服务商不会覆盖其他厂商已存密钥，亦支持填写中转或本地 Ollama 地址</span>
+                      <div class="ai-cfg-foot-btns">
+                        <button class="btn small" type="button" id="sTestDeepseekBtn">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+                          <span>测试接口连通</span>
+                        </button>
+                        <button class="btn small" type="button" id="sSaveOnlyProviderBtn" hidden title="仅保存此线路参数，不切换当前正在使用的默认线路">
+                          <span>仅保存</span>
+                        </button>
+                        <button class="btn small primary" type="button" id="sSaveDeepseekBtn">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                          <span>保存 AI 配置</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -795,20 +861,6 @@
                         <span class="ai-mode-dot" aria-hidden="true"></span>
                       </span>
                       <span class="ai-mode-desc">全程自主并发执行，适合批量矩阵任务</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div class="ai-cfg-foot">
-                  <span class="hint" id="sAgentTestResult" style="flex:1 1 220px">切换服务商不会覆盖其他厂商已存密钥，亦支持填写中转或本地 Ollama 地址</span>
-                  <div class="ai-cfg-foot-btns">
-                    <button class="btn small" type="button" id="sTestDeepseekBtn">
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
-                      <span>测试接口连通</span>
-                    </button>
-                    <button class="btn small primary" type="button" id="sSaveDeepseekBtn">
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
-                      <span>保存 AI 配置</span>
                     </button>
                   </div>
                 </div>

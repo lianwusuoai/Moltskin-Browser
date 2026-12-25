@@ -173,6 +173,11 @@ document.addEventListener("click", (ev) => {
       c.classList.toggle("active", on);
       c.setAttribute("aria-checked", on ? "true" : "false");
     });
+    if (val && typeof agentState === "object") {
+      agentState.mode = val;
+      if (typeof syncAgentModeUI === "function") syncAgentModeUI();
+      api("/agent/config", { method: "PUT", body: JSON.stringify({ mode: val }) }).catch(() => {});
+    }
     return;
   }
   const eyeBtn = ev.target && ev.target.closest && ev.target.closest("#sDeepseekKeyToggle");

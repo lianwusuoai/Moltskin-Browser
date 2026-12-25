@@ -129,6 +129,8 @@ AGENT_PROVIDERS: dict[str, dict[str, Any]] = {
     "custom": {
         "id": "custom",
         "name": "自定义兼容接口",
+        "badge": "API",
+        "category": "custom",
         "protocol": "openai",
         "default_base_url": "https://api.openai.com/v1",
         "key_placeholder": "sk-…（本地 Ollama 可填 local）",
@@ -137,6 +139,282 @@ AGENT_PROVIDERS: dict[str, dict[str, Any]] = {
         ],
     },
 }
+
+_BUILTIN_BADGES: dict[str, tuple[str, str]] = {
+    "deepseek": ("DS", "official"),
+    "openai": ("OA", "official"),
+    "anthropic": ("AN", "official"),
+    "gemini": ("GM", "official"),
+    "qwen": ("QW", "official"),
+    "volcengine": ("VB", "official"),
+    "moonshot": ("KM", "official"),
+    "openrouter": ("OR", "relay"),
+    "custom": ("API", "custom"),
+}
+
+PROVIDER_PRESETS: list[dict[str, Any]] = [
+    {
+        "id": "deepseek",
+        "builtin_id": "deepseek",
+        "category": "official",
+        "badge": "DS",
+        "name": "DeepSeek",
+        "desc": "官方直连 · Chat / Flash 视觉 / Reasoner",
+        "protocol": "openai",
+        "default_base_url": "https://api.deepseek.com",
+        "key_placeholder": "sk-…",
+        "models": AGENT_PROVIDERS["deepseek"]["models"],
+    },
+    {
+        "id": "openai",
+        "builtin_id": "openai",
+        "category": "official",
+        "badge": "OA",
+        "name": "OpenAI",
+        "desc": "官方直连 · GPT-4.1 / GPT-4o / o4-mini",
+        "protocol": "openai",
+        "default_base_url": "https://api.openai.com/v1",
+        "key_placeholder": "sk-proj-…",
+        "models": AGENT_PROVIDERS["openai"]["models"],
+    },
+    {
+        "id": "anthropic",
+        "builtin_id": "anthropic",
+        "category": "official",
+        "badge": "AN",
+        "name": "Anthropic Claude",
+        "desc": "官方 Messages 原生协议 · Claude Sonnet 4",
+        "protocol": "anthropic",
+        "default_base_url": "https://api.anthropic.com/v1",
+        "key_placeholder": "sk-ant-…",
+        "models": AGENT_PROVIDERS["anthropic"]["models"],
+    },
+    {
+        "id": "gemini",
+        "builtin_id": "gemini",
+        "category": "official",
+        "badge": "GM",
+        "name": "Google Gemini",
+        "desc": "官方兼容接口 · Gemini 2.5 Flash / Pro",
+        "protocol": "openai",
+        "default_base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "key_placeholder": "AIzaSy…",
+        "models": AGENT_PROVIDERS["gemini"]["models"],
+    },
+    {
+        "id": "qwen",
+        "builtin_id": "qwen",
+        "category": "official",
+        "badge": "QW",
+        "name": "通义千问 (百炼)",
+        "desc": "阿里云百炼 · Qwen-Max / VL-Max / Qwen3",
+        "protocol": "openai",
+        "default_base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "key_placeholder": "sk-…",
+        "models": AGENT_PROVIDERS["qwen"]["models"],
+    },
+    {
+        "id": "volcengine",
+        "builtin_id": "volcengine",
+        "category": "official",
+        "badge": "VB",
+        "name": "火山方舟 (豆包)",
+        "desc": "字节火山引擎 · Doubao Seed 1.6 / Pro",
+        "protocol": "openai",
+        "default_base_url": "https://ark.cn-beijing.volces.com/api/v3",
+        "key_placeholder": "API Key…",
+        "models": AGENT_PROVIDERS["volcengine"]["models"],
+    },
+    {
+        "id": "moonshot",
+        "builtin_id": "moonshot",
+        "category": "official",
+        "badge": "KM",
+        "name": "Moonshot (Kimi)",
+        "desc": "月之暗面官方 · Kimi K2 / Kimi 视觉",
+        "protocol": "openai",
+        "default_base_url": "https://api.moonshot.cn/v1",
+        "key_placeholder": "sk-…",
+        "models": AGENT_PROVIDERS["moonshot"]["models"],
+    },
+    {
+        "id": "zhipu",
+        "builtin_id": "",
+        "category": "official",
+        "badge": "ZP",
+        "name": "智谱 GLM",
+        "desc": "BigModel 官方 · GLM-4.5 / GLM-4V-Plus",
+        "protocol": "openai",
+        "default_base_url": "https://open.bigmodel.cn/api/paas/v4",
+        "key_placeholder": "智谱 API Key…",
+        "models": [
+            {"id": "glm-4.5", "label": "GLM-4.5"},
+            {"id": "glm-4.5-air", "label": "GLM-4.5 Air"},
+            {"id": "glm-4v-plus", "label": "GLM-4V Plus (视觉)"},
+        ],
+    },
+    {
+        "id": "xai",
+        "builtin_id": "",
+        "category": "official",
+        "badge": "XA",
+        "name": "xAI Grok",
+        "desc": "xAI 官方直连 · Grok-3 / Grok-3 Mini",
+        "protocol": "openai",
+        "default_base_url": "https://api.x.ai/v1",
+        "key_placeholder": "xai-…",
+        "models": [
+            {"id": "grok-3", "label": "Grok 3"},
+            {"id": "grok-3-mini", "label": "Grok 3 Mini"},
+            {"id": "grok-2-vision-1212", "label": "Grok 2 Vision (视觉)"},
+        ],
+    },
+    {
+        "id": "openrouter",
+        "builtin_id": "openrouter",
+        "category": "relay",
+        "badge": "OR",
+        "name": "OpenRouter",
+        "desc": "全球多模型统一路由 · Claude / GPT / Gemini",
+        "protocol": "openai",
+        "default_base_url": "https://openrouter.ai/api/v1",
+        "key_placeholder": "sk-or-v1-…",
+        "models": AGENT_PROVIDERS["openrouter"]["models"],
+    },
+    {
+        "id": "siliconflow",
+        "builtin_id": "",
+        "category": "relay",
+        "badge": "SF",
+        "name": "SiliconFlow (硅基流动)",
+        "desc": "国内高速聚合 · DeepSeek V3/R1 / Qwen-VL",
+        "protocol": "openai",
+        "default_base_url": "https://api.siliconflow.cn/v1",
+        "key_placeholder": "sk-…",
+        "models": [
+            {"id": "deepseek-ai/DeepSeek-V3", "label": "DeepSeek-V3 · SF"},
+            {"id": "deepseek-ai/DeepSeek-R1", "label": "DeepSeek-R1 · SF"},
+            {"id": "Qwen/Qwen2.5-VL-72B-Instruct", "label": "Qwen2.5-VL-72B (视觉)"},
+        ],
+    },
+    {
+        "id": "aihubmix",
+        "builtin_id": "",
+        "category": "relay",
+        "badge": "AH",
+        "name": "AIHubMix",
+        "desc": "全模型企业级聚合中转 · 支持一键拉取列表",
+        "protocol": "openai",
+        "default_base_url": "https://aihubmix.com/v1",
+        "key_placeholder": "sk-…",
+        "models": [
+            {"id": "claude-sonnet-4-20250514", "label": "Claude Sonnet 4"},
+            {"id": "gpt-4.1", "label": "GPT-4.1"},
+            {"id": "gemini-2.5-pro", "label": "Gemini 2.5 Pro"},
+            {"id": "deepseek-v3", "label": "DeepSeek V3"},
+        ],
+    },
+    {
+        "id": "302ai",
+        "builtin_id": "",
+        "category": "relay",
+        "badge": "302",
+        "name": "302.AI",
+        "desc": "按量聚合网关 · GPT / Claude / 视觉模型",
+        "protocol": "openai",
+        "default_base_url": "https://api.302.ai/v1",
+        "key_placeholder": "sk-…",
+        "models": [
+            {"id": "claude-sonnet-4-20250514", "label": "Claude Sonnet 4"},
+            {"id": "gpt-4.1", "label": "GPT-4.1"},
+            {"id": "deepseek-chat", "label": "DeepSeek Chat"},
+            {"id": "gemini-2.5-flash", "label": "Gemini 2.5 Flash"},
+        ],
+    },
+    {
+        "id": "openai_relay",
+        "builtin_id": "",
+        "category": "relay",
+        "badge": "API",
+        "name": "NewAPI / RightCode 中转",
+        "desc": "任意 OpenAI 兼容中转站（OneAPI / NewAPI / 自建网关）",
+        "protocol": "openai",
+        "default_base_url": "",
+        "base_url_placeholder": "https://your-relay.example.com/v1",
+        "key_placeholder": "sk-…",
+        "models": [
+            {"id": "gpt-4.1", "label": "GPT-4.1"},
+            {"id": "gpt-4.1-mini", "label": "GPT-4.1 Mini"},
+            {"id": "claude-sonnet-4-20250514", "label": "Claude Sonnet 4"},
+            {"id": "deepseek-chat", "label": "DeepSeek Chat"},
+        ],
+    },
+    {
+        "id": "anthropic_relay",
+        "builtin_id": "",
+        "category": "relay",
+        "badge": "CC",
+        "name": "Claude Code 原生中转",
+        "desc": "Anthropic /v1/messages 原生协议镜像与专属线路",
+        "protocol": "anthropic",
+        "default_base_url": "",
+        "base_url_placeholder": "https://your-claude-relay.example.com/v1",
+        "key_placeholder": "sk-ant-…",
+        "models": [
+            {"id": "claude-sonnet-4-20250514", "label": "Claude Sonnet 4"},
+            {"id": "claude-3-7-sonnet-latest", "label": "Claude 3.7 Sonnet"},
+            {"id": "claude-3-5-haiku-latest", "label": "Claude 3.5 Haiku"},
+        ],
+    },
+    {
+        "id": "ollama",
+        "builtin_id": "",
+        "category": "local",
+        "badge": "OL",
+        "name": "Ollama 本地模型",
+        "desc": "本机 11434 端口 · 支持免密钥拉取已装模型",
+        "protocol": "openai",
+        "default_base_url": "http://127.0.0.1:11434/v1",
+        "key_placeholder": "ollama（本地默认免密）",
+        "default_api_key": "ollama",
+        "models": [
+            {"id": "qwen2.5:14b", "label": "Qwen 2.5 14B"},
+            {"id": "deepseek-r1:14b", "label": "DeepSeek R1 14B"},
+            {"id": "llama3.3:latest", "label": "Llama 3.3"},
+        ],
+    },
+    {
+        "id": "lmstudio",
+        "builtin_id": "",
+        "category": "local",
+        "badge": "LM",
+        "name": "LM Studio 本地服务",
+        "desc": "本机 1234 端口 · OpenAI 兼容推理服务",
+        "protocol": "openai",
+        "default_base_url": "http://127.0.0.1:1234/v1",
+        "key_placeholder": "lm-studio（本地默认免密）",
+        "default_api_key": "lm-studio",
+        "models": [
+            {"id": "local-model", "label": "Local Loaded Model"},
+        ],
+    },
+    {
+        "id": "vllm",
+        "builtin_id": "",
+        "category": "local",
+        "badge": "VL",
+        "name": "vLLM / SGLang 私有推理",
+        "desc": "私有 GPU 推理节点（默认 8000 端口）",
+        "protocol": "openai",
+        "default_base_url": "http://127.0.0.1:8000/v1",
+        "key_placeholder": "EMPTY（或填写网关密钥）",
+        "default_api_key": "EMPTY",
+        "models": [
+            {"id": "Qwen/Qwen2.5-72B-Instruct", "label": "Qwen2.5-72B-Instruct"},
+        ],
+    },
+]
+_PRESET_BY_ID: dict[str, dict[str, Any]] = {p["id"]: p for p in PROVIDER_PRESETS}
 
 
 class AgentError(RuntimeError):
@@ -191,12 +469,31 @@ def _is_custom_provider_id(provider_id: str) -> bool:
     return pid == "custom" or _is_user_custom_provider_id(pid)
 
 
+def _derive_badge(name: str, protocol: str = "openai") -> str:
+    clean = (name or "").strip()
+    ascii_alnum = "".join(ch for ch in clean if ch.isascii() and ch.isalnum())
+    if len(ascii_alnum) >= 2:
+        return ascii_alnum[:2].upper()
+    if clean:
+        return clean[:1].upper()
+    return "CC" if protocol == "anthropic" else "AI"
+
+
+def _is_local_url(url: str) -> bool:
+    low = (url or "").lower()
+    return any(h in low for h in ("//127.0.0.1", "//localhost", "//[::1]"))
+
+
 def _all_provider_metas(vault: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
     """Return built-in providers merged with all user-created custom compatible providers."""
     v = vault if isinstance(vault, dict) else _load_provider_vault()
     metas: dict[str, dict[str, Any]] = {}
     for pid, base_meta in AGENT_PROVIDERS.items():
         m = dict(base_meta)
+        b_code, b_cat = _BUILTIN_BADGES.get(pid, ("AI", "official"))
+        m["badge"] = m.get("badge") or b_code
+        m["category"] = m.get("category") or b_cat
+        m["preset_id"] = pid if pid in _PRESET_BY_ID else ""
         m["is_custom"] = pid == "custom"
         m["deletable"] = False
         if pid == "custom":
@@ -205,6 +502,7 @@ def _all_provider_metas(vault: dict[str, Any] | None = None) -> dict[str, dict[s
                 custom_name = str(entry.get("name") or "").strip()[:48]
                 if custom_name:
                     m["name"] = custom_name
+                    m["badge"] = _derive_badge(custom_name, str(entry.get("protocol") or "openai"))
                 proto = str(entry.get("protocol") or "").strip().lower()
                 if proto in VALID_PROTOCOLS:
                     m["protocol"] = proto
@@ -225,21 +523,48 @@ def _all_provider_metas(vault: dict[str, Any] | None = None) -> dict[str, dict[s
     dynamic_entries.sort(key=lambda item: (item[0], item[1]))
 
     for _, pid, entry in dynamic_entries:
-        proto = str(entry.get("protocol") or "openai").strip().lower()
+        preset_id = str(entry.get("preset_id") or "").strip()
+        preset = _PRESET_BY_ID.get(preset_id)
+        proto = str(entry.get("protocol") or (preset["protocol"] if preset else "openai")).strip().lower()
         if proto not in VALID_PROTOCOLS:
             proto = "openai"
         is_anth = proto == "anthropic"
-        metas[pid] = {
-            "id": pid,
-            "name": str(entry.get("name") or "").strip()[:48] or "自定义兼容接口",
-            "protocol": proto,
-            "default_base_url": "https://api.anthropic.com/v1" if is_anth else "https://api.openai.com/v1",
-            "key_placeholder": "sk-ant-…" if is_anth else "sk-…（本地 Ollama 可填 local）",
-            "models": (
+        p_name = str(entry.get("name") or "").strip()[:48] or (preset["name"] if preset else "自定义兼容接口")
+        raw_preset_models = entry.get("preset_models")
+        if isinstance(raw_preset_models, list) and raw_preset_models:
+            default_models = [
+                {"id": str(m.get("id") or "").strip(), "label": str(m.get("label") or m.get("id") or "").strip()}
+                for m in raw_preset_models
+                if isinstance(m, dict) and str(m.get("id") or "").strip()
+            ]
+        elif preset and preset.get("models"):
+            default_models = [dict(m) for m in preset["models"]]
+        else:
+            default_models = (
                 [{"id": "claude-sonnet-4-20250514", "label": "Claude Sonnet 4 (示例)"}]
                 if is_anth
                 else [{"id": "gpt-4o-mini", "label": "gpt-4o-mini (示例)"}]
+            )
+        if preset and "default_base_url" in preset:
+            default_url = str(preset.get("default_base_url") or "")
+        else:
+            default_url = "https://api.anthropic.com/v1" if is_anth else "https://api.openai.com/v1"
+        cat = str(entry.get("category") or (preset["category"] if preset else "custom")).strip() or "custom"
+        badge = str(entry.get("badge") or (preset["badge"] if preset else "")).strip() or _derive_badge(p_name, proto)
+        metas[pid] = {
+            "id": pid,
+            "name": p_name,
+            "badge": badge[:4],
+            "category": cat,
+            "preset_id": preset_id,
+            "protocol": proto,
+            "default_base_url": default_url,
+            "base_url_placeholder": (preset.get("base_url_placeholder") if preset else "") or default_url,
+            "key_placeholder": (
+                (preset.get("key_placeholder") if preset else "")
+                or ("sk-ant-…" if is_anth else "sk-…（本地 Ollama 可填 local）")
             ),
+            "models": default_models,
             "is_custom": True,
             "deletable": True,
         }
@@ -345,14 +670,29 @@ def _read_agent_config() -> tuple[dict[str, Any], dict[str, str]]:
 
         for m_item in merged_models:
             m_item["supports_vision"] = model_vision_support(pid, m_item["id"])
+        raw_lat = v_entry.get("last_latency_ms")
+        last_latency_ms = int(raw_lat) if isinstance(raw_lat, (int, float)) and raw_lat >= 0 else None
+        raw_ok = v_entry.get("last_test_ok")
+        last_test_ok = bool(raw_ok) if isinstance(raw_ok, bool) else None
+        raw_at = v_entry.get("last_test_at")
+        last_test_at = float(raw_at) if isinstance(raw_at, (int, float)) and raw_at > 0 else None
+        last_test_error = str(v_entry.get("last_test_error") or "").strip()[:200]
+        is_local = _is_local_url(eff_url)
+        is_configured = bool(p_key) or bool(custom_url) or bool(meta.get("deletable")) or is_local
         providers_out.append(
             {
                 "id": pid,
                 "name": meta["name"],
+                "badge": meta.get("badge") or _derive_badge(meta["name"], meta["protocol"]),
+                "category": meta.get("category") or ("local" if is_local else "official"),
+                "preset_id": meta.get("preset_id") or "",
                 "protocol": meta["protocol"],
                 "is_custom": bool(meta.get("is_custom")),
                 "deletable": bool(meta.get("deletable")),
+                "is_local": is_local,
+                "configured": is_configured,
                 "default_base_url": meta["default_base_url"],
+                "base_url_placeholder": meta.get("base_url_placeholder") or meta["default_base_url"],
                 "custom_base_url": custom_url,
                 "base_url": eff_url,
                 "key_placeholder": meta["key_placeholder"],
@@ -360,6 +700,10 @@ def _read_agent_config() -> tuple[dict[str, Any], dict[str, str]]:
                 "masked_key": _mask_secret(p_key),
                 "selected_model": sel_m,
                 "fetched_count": len(fetched_list),
+                "last_latency_ms": last_latency_ms,
+                "last_test_ok": last_test_ok,
+                "last_test_at": last_test_at,
+                "last_test_error": last_test_error,
                 "models": merged_models,
             }
         )
@@ -390,6 +734,7 @@ def _read_agent_config() -> tuple[dict[str, Any], dict[str, str]]:
         "mode": mode,
         "input_mode": input_mode,
         "providers": providers_out,
+        "presets": PROVIDER_PRESETS,
     }, keys
 
 
@@ -457,34 +802,61 @@ def resolve_model_target(
     }
 
 
+def _disambiguate_provider_name(base_name: str, vault: dict[str, Any]) -> str:
+    used_names = {
+        str(m.get("name") or "").strip()
+        for m in _all_provider_metas(vault).values()
+    }
+    clean = (base_name or "").strip()[:44] or "自定义兼容接口"
+    if clean not in used_names:
+        return clean
+    seq = 2
+    while f"{clean} {seq}" in used_names:
+        seq += 1
+    return f"{clean} {seq}"
+
+
 def create_custom_provider(payload: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Create an additional user-defined OpenAI/Anthropic-compatible provider profile (Issue #71)."""
+    """Create an additional user-defined OpenAI/Anthropic-compatible provider profile (Issue #71 & CC-Switch presets)."""
     body = payload if isinstance(payload, dict) else {}
     vault = _load_provider_vault()
     existing_customs = [pid for pid in vault if _is_user_custom_provider_id(pid) and isinstance(vault[pid], dict)]
     if len(existing_customs) >= _MAX_CUSTOM_PROVIDERS:
         raise ValueError(f"最多支持添加 {_MAX_CUSTOM_PROVIDERS} 个自定义兼容接口")
 
+    preset_id = str(body.get("preset_id") or "").strip()
+    preset = _PRESET_BY_ID.get(preset_id) if preset_id else None
+
     raw_name = str(body.get("name") or "").strip()[:48]
     if not raw_name:
-        used_names = {
-            str(m.get("name") or "").strip()
-            for m in _all_provider_metas(vault).values()
-        }
-        seq = len(existing_customs) + 2
-        while f"自定义兼容接口 {seq}" in used_names:
-            seq += 1
-        raw_name = f"自定义兼容接口 {seq}"
+        if preset:
+            raw_name = _disambiguate_provider_name(preset["name"], vault)
+        else:
+            used_names = {
+                str(m.get("name") or "").strip()
+                for m in _all_provider_metas(vault).values()
+            }
+            seq = len(existing_customs) + 2
+            while f"自定义兼容接口 {seq}" in used_names:
+                seq += 1
+            raw_name = f"自定义兼容接口 {seq}"
 
-    proto = str(body.get("protocol") or "openai").strip().lower()
+    proto = str(body.get("protocol") or (preset["protocol"] if preset else "openai")).strip().lower()
     if proto not in VALID_PROTOCOLS:
         raise ValueError(f"不支持的兼容协议：{proto}（仅支持 openai / anthropic）")
 
-    b_url = str(body.get("base_url") or "").strip()
+    if "base_url" in body and body["base_url"] is not None:
+        b_url = str(body.get("base_url") or "").strip()
+    elif preset:
+        b_url = str(preset.get("default_base_url") or "").strip()
+    else:
+        b_url = ""
     if b_url and not b_url.startswith(("http://", "https://")):
         raise ValueError("接口地址 Base URL 必须以 http:// 或 https:// 开头")
 
     raw_model = str(body.get("model") or "").strip()
+    if not raw_model and preset and preset.get("models"):
+        raw_model = str(preset["models"][0].get("id") or "").strip()
     if len(raw_model) > 160:
         raise ValueError("模型名称过长")
 
@@ -501,7 +873,16 @@ def create_custom_provider(payload: dict[str, Any] | None = None) -> dict[str, A
         "model": raw_model,
         "created_at": time.time(),
     }
+    if preset:
+        entry["preset_id"] = preset["id"]
+        entry["category"] = preset["category"]
+        entry["badge"] = preset["badge"]
+        if preset.get("models"):
+            entry["preset_models"] = [dict(m) for m in preset["models"]]
+
     raw_key = str(body.get("api_key") or "").strip()
+    if not raw_key and preset and preset.get("default_api_key"):
+        raw_key = str(preset["default_api_key"]).strip()
     if raw_key:
         entry["api_key"] = encrypt(raw_key) or ""
 
@@ -513,6 +894,84 @@ def create_custom_provider(payload: dict[str, Any] | None = None) -> dict[str, A
     cfg = get_agent_config()
     created_info = next(p for p in cfg["providers"] if p["id"] == pid)
     return {"id": pid, "provider": created_info, "config": cfg}
+
+
+def duplicate_provider(provider_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Clone an existing built-in or custom provider channel into a new switchable entry."""
+    body = payload if isinstance(payload, dict) else {}
+    src_id = str(provider_id or "").strip()
+    vault = _load_provider_vault()
+    all_metas = _all_provider_metas(vault)
+    if src_id not in all_metas:
+        raise KeyError(f"模型服务商不存在：{src_id}")
+    existing_customs = [pid for pid in vault if _is_user_custom_provider_id(pid) and isinstance(vault[pid], dict)]
+    if len(existing_customs) >= _MAX_CUSTOM_PROVIDERS:
+        raise ValueError(f"最多支持添加 {_MAX_CUSTOM_PROVIDERS} 个自定义兼容接口")
+
+    src_meta = all_metas[src_id]
+    src_entry = dict(vault.get(src_id) or {})
+    raw_name = str(body.get("name") or "").strip()[:48] or _disambiguate_provider_name(f"{src_meta['name']} 副本", vault)
+
+    pid = f"custom_{uuid.uuid4().hex[:8]}"
+    while pid in vault:
+        pid = f"custom_{uuid.uuid4().hex[:8]}"
+
+    eff_url = str(src_entry.get("base_url") or "").strip() or src_meta["default_base_url"]
+    copy_key = bool(body.get("copy_key", True))
+    enc_key = ""
+    if copy_key:
+        raw_src_key = _load_provider_api_key(src_id)
+        if raw_src_key:
+            enc_key = encrypt(raw_src_key) or ""
+
+    new_entry: dict[str, Any] = {
+        "is_custom": True,
+        "name": raw_name,
+        "protocol": src_meta["protocol"],
+        "base_url": eff_url[:300],
+        "api_key": enc_key,
+        "model": str(src_entry.get("model") or (src_meta["models"][0]["id"] if src_meta.get("models") else "")),
+        "preset_id": str(src_meta.get("preset_id") or ""),
+        "category": str(src_meta.get("category") or "custom"),
+        "badge": str(src_meta.get("badge") or ""),
+        "preset_models": [dict(m) for m in (src_meta.get("models") or [])],
+        "created_at": time.time(),
+    }
+    if isinstance(src_entry.get("fetched_models"), list) and src_entry["fetched_models"]:
+        new_entry["fetched_models"] = list(src_entry["fetched_models"])
+
+    vault[pid] = new_entry
+    db.set_setting(SETTING_PROVIDER_VAULT, vault)
+    if body.get("activate", False):
+        db.set_setting(SETTING_PROVIDER, pid)
+
+    cfg = get_agent_config()
+    created_info = next(p for p in cfg["providers"] if p["id"] == pid)
+    return {"id": pid, "provider": created_info, "config": cfg}
+
+
+def clear_provider_config(provider_id: str) -> dict[str, Any]:
+    """Clear stored credentials, custom base_url, and telemetry on a built-in provider."""
+    pid = str(provider_id or "").strip()
+    vault = _load_provider_vault()
+    all_metas = _all_provider_metas(vault)
+    if pid not in all_metas:
+        raise KeyError(f"模型服务商不存在：{pid}")
+    if _is_user_custom_provider_id(pid):
+        return delete_custom_provider(pid)
+
+    vault.pop(pid, None)
+    db.set_setting(SETTING_PROVIDER_VAULT, vault)
+    if pid == "deepseek":
+        db.set_setting(SETTING_API_KEY, "")
+
+    active_pid = str(db.get_setting(SETTING_PROVIDER, "deepseek") or "deepseek")
+    if active_pid == pid:
+        cfg_next = get_agent_config()
+        fallback_pid = next((p["id"] for p in cfg_next["providers"] if p["has_api_key"]), "deepseek")
+        db.set_setting(SETTING_PROVIDER, fallback_pid)
+
+    return {"cleared": pid, "config": get_agent_config()}
 
 
 def delete_custom_provider(provider_id: str) -> dict[str, Any]:
@@ -555,7 +1014,8 @@ def update_agent_config(payload: dict[str, Any]) -> dict[str, Any]:
         if target_prov not in all_metas:
             raise ValueError(f"不支持的模型服务商：{target_prov}")
         current_prov = target_prov
-        db.set_setting(SETTING_PROVIDER, current_prov)
+        if payload.get("activate", True):
+            db.set_setting(SETTING_PROVIDER, current_prov)
 
     entry = dict(vault.get(current_prov) or {})
 
@@ -576,10 +1036,14 @@ def update_agent_config(payload: dict[str, Any]) -> dict[str, Any]:
         default_u = all_metas[current_prov]["default_base_url"]
         if b_url and not b_url.startswith(("http://", "https://")):
             raise ValueError("接口地址 Base URL 必须以 http:// 或 https:// 开头")
+        prev_url = str(entry.get("base_url") or "")
         if _is_user_custom_provider_id(current_prov):
             entry["base_url"] = b_url[:300]
         else:
             entry["base_url"] = "" if b_url == default_u else b_url[:300]
+        if entry["base_url"] != prev_url:
+            for k in ("last_latency_ms", "last_test_ok", "last_test_at", "last_test_error"):
+                entry.pop(k, None)
 
     if "api_key" in payload and payload["api_key"] is not None:
         key_val = str(payload["api_key"]).strip()
@@ -878,6 +1342,32 @@ def transcribe_audio_base64(
     )
 
 
+def _persist_provider_test_telemetry(
+    provider_id: str,
+    *,
+    ok: bool,
+    latency_ms: int | None = None,
+    error: str = "",
+) -> None:
+    pid = str(provider_id or "").strip()
+    if not pid:
+        return
+    vault = _load_provider_vault()
+    all_metas = _all_provider_metas(vault)
+    if pid not in all_metas:
+        return
+    entry = dict(vault.get(pid) or {})
+    entry["last_test_ok"] = bool(ok)
+    entry["last_test_at"] = time.time()
+    entry["last_test_error"] = (error or "").strip()[:200] if not ok else ""
+    if latency_ms is not None:
+        entry["last_latency_ms"] = max(0, int(latency_ms))
+    elif not ok:
+        entry.pop("last_latency_ms", None)
+    vault[pid] = entry
+    db.set_setting(SETTING_PROVIDER_VAULT, vault)
+
+
 def test_deepseek_connection(
     api_key_override: str = "",
     model_override: str = "",
@@ -890,15 +1380,20 @@ def test_deepseek_connection(
         provider_override=provider_override,
         base_url_override=base_url_override,
     )
+    prov_id = target["provider"]
     proto = str(protocol_override or "").strip().lower()
     effective_proto = proto if proto in VALID_PROTOCOLS else target["protocol"]
     key = api_key_override.strip() or target["api_key"]
+    if not key and _is_local_url(target["base_url"]):
+        key = "local"
     prov_name = target["provider_name"]
     if not key:
         raise AgentError(f"请先填写 {prov_name} API Key")
     model = target["model"]
     if not model:
         raise AgentError("请先选择或填写模型名称")
+    if not target["base_url"] or not target["base_url"].startswith(("http://", "https://")):
+        raise AgentError("请先填写以 http:// 或 https:// 开头的接口地址（Base URL）")
 
     t0 = time.monotonic()
     resp = None
@@ -941,7 +1436,9 @@ def test_deepseek_connection(
                         continue
                     break
     except httpx.HTTPError as exc:
-        raise AgentError(f"连接 {prov_name} 接口失败：{exc}") from exc
+        msg = f"连接 {prov_name} 接口失败：{exc}"
+        _persist_provider_test_telemetry(prov_id, ok=False, error=msg)
+        raise AgentError(msg) from exc
 
     assert resp is not None
     latency_ms = round((time.monotonic() - t0) * 1000)
@@ -952,36 +1449,49 @@ def test_deepseek_connection(
             detail = err_obj.get("message") if isinstance(err_obj, dict) else (str(err_obj) if err_obj else resp.text[:200])
         except Exception:  # noqa: BLE001
             detail = resp.text[:200]
-        raise AgentError(f"{prov_name} 接口返回 HTTP {resp.status_code}：{detail}")
+        msg = f"{prov_name} 接口返回 HTTP {resp.status_code}：{detail}"
+        _persist_provider_test_telemetry(prov_id, ok=False, latency_ms=latency_ms, error=msg)
+        raise AgentError(msg)
 
     try:
         body = resp.json()
     except Exception as exc:  # noqa: BLE001
         snippet = resp.text.strip()[:160]
-        raise AgentError(
-            f"{prov_name} 接口返回了非 JSON 响应（请检查 Base URL 是否缺少 /v1）：{snippet}"
-        ) from exc
+        msg = f"{prov_name} 接口返回了非 JSON 响应（请检查 Base URL 是否缺少 /v1）：{snippet}"
+        _persist_provider_test_telemetry(prov_id, ok=False, latency_ms=latency_ms, error=msg)
+        raise AgentError(msg) from exc
 
     if not isinstance(body, dict):
-        raise AgentError(f"{prov_name} 接口返回了非对象 JSON 响应，请检查 Base URL 是否正确")
+        msg = f"{prov_name} 接口返回了非对象 JSON 响应，请检查 Base URL 是否正确"
+        _persist_provider_test_telemetry(prov_id, ok=False, latency_ms=latency_ms, error=msg)
+        raise AgentError(msg)
     err_obj = body.get("error")
     if err_obj:
         detail = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)
-        raise AgentError(f"{prov_name} 接口返回错误：{detail}")
+        msg = f"{prov_name} 接口返回错误：{detail}"
+        _persist_provider_test_telemetry(prov_id, ok=False, latency_ms=latency_ms, error=msg)
+        raise AgentError(msg)
     if effective_proto == "anthropic":
         if not isinstance(body.get("content"), list):
-            raise AgentError(f"{prov_name} 接口响应缺少 content 字段，请检查 Anthropic 接口地址与模型名")
+            msg = f"{prov_name} 接口响应缺少 content 字段，请检查 Anthropic 接口地址与模型名"
+            _persist_provider_test_telemetry(prov_id, ok=False, latency_ms=latency_ms, error=msg)
+            raise AgentError(msg)
     else:
         if not isinstance(body.get("choices"), list) or not body["choices"]:
             msg_hint = str(body.get("msg") or body.get("message") or "").strip()
             extra = f"（{msg_hint}）" if msg_hint else "（响应缺少 choices 字段，请检查 Base URL 是否正确）"
-            raise AgentError(f"{prov_name} 接口未返回标准对话结果{extra}")
+            msg = f"{prov_name} 接口未返回标准对话结果{extra}"
+            _persist_provider_test_telemetry(prov_id, ok=False, latency_ms=latency_ms, error=msg)
+            raise AgentError(msg)
+
+    _persist_provider_test_telemetry(prov_id, ok=True, latency_ms=latency_ms)
     return {
         "ok": True,
-        "provider": target["provider"],
+        "provider": prov_id,
         "provider_name": prov_name,
         "model": body.get("model", model),
         "latency_ms": latency_ms,
+        "config": get_agent_config(),
     }
 
 

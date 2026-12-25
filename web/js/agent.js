@@ -290,7 +290,7 @@ async function consumeAgentSSE(path, payload, botContainer) {
           cfgBtn.onclick = () => {
             go("settings");
             window.openSettingsSection?.("ai");
-            setTimeout(() => $("sDeepseekKey")?.focus(), 80);
+            setTimeout(() => window.openAiProviderEditor?.(agentState.provider), 80);
           };
           errBox.appendChild(cfgBtn);
         }

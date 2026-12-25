@@ -47,6 +47,26 @@ def delete_side_agent_custom_provider(provider_id: str):
         raise HTTPException(422, detail={"code": "CANNOT_DELETE_PROVIDER", "message": str(exc)}) from exc
 
 
+@router.post("/api/v1/agent/providers/{provider_id}/duplicate")
+def duplicate_side_agent_provider(provider_id: str, payload: dict[str, Any] | None = None):
+    try:
+        return {"data": side_agent.duplicate_provider(provider_id, payload or {})}
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "PROVIDER_NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "CANNOT_DUPLICATE_PROVIDER", "message": str(exc)}) from exc
+
+
+@router.post("/api/v1/agent/providers/{provider_id}/clear")
+def clear_side_agent_provider(provider_id: str):
+    try:
+        return {"data": side_agent.clear_provider_config(provider_id)}
+    except KeyError as exc:
+        raise HTTPException(404, detail={"code": "PROVIDER_NOT_FOUND", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "CANNOT_CLEAR_PROVIDER", "message": str(exc)}) from exc
+
+
 @router.post("/api/v1/agent/test")
 def test_side_agent_connection(payload: dict[str, Any] | None = None):
     body = payload or {}

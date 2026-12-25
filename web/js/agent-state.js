@@ -120,6 +120,27 @@ const FALLBACK_AGENT_PROVIDERS = [
   { id: "custom", name: "自定义兼容接口", default_base_url: "https://api.openai.com/v1", base_url: "https://api.openai.com/v1", key_placeholder: "sk-…（本地 Ollama 可填 local）", has_api_key: false, masked_key: "", selected_model: "gpt-4o-mini", models: [{ id: "gpt-4o-mini", label: "gpt-4o-mini (示例)" }] },
 ];
 
+const FALLBACK_AGENT_PRESETS = [
+  { id: "deepseek", builtin_id: "deepseek", category: "official", badge: "DS", name: "DeepSeek", desc: "官方直连 · Chat / Flash 视觉 / Reasoner", protocol: "openai", default_base_url: "https://api.deepseek.com" },
+  { id: "openai", builtin_id: "openai", category: "official", badge: "OA", name: "OpenAI", desc: "官方直连 · GPT-4.1 / GPT-4o / o4-mini", protocol: "openai", default_base_url: "https://api.openai.com/v1" },
+  { id: "anthropic", builtin_id: "anthropic", category: "official", badge: "AN", name: "Anthropic Claude", desc: "官方 Messages 原生协议 · Claude Sonnet 4", protocol: "anthropic", default_base_url: "https://api.anthropic.com/v1" },
+  { id: "gemini", builtin_id: "gemini", category: "official", badge: "GM", name: "Google Gemini", desc: "官方兼容接口 · Gemini 2.5 Flash / Pro", protocol: "openai", default_base_url: "https://generativelanguage.googleapis.com/v1beta/openai" },
+  { id: "qwen", builtin_id: "qwen", category: "official", badge: "QW", name: "通义千问 (百炼)", desc: "阿里云百炼 · Qwen-Max / VL-Max / Qwen3", protocol: "openai", default_base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1" },
+  { id: "volcengine", builtin_id: "volcengine", category: "official", badge: "VB", name: "火山方舟 (豆包)", desc: "字节火山引擎 · Doubao Seed 1.6 / Pro", protocol: "openai", default_base_url: "https://ark.cn-beijing.volces.com/api/v3" },
+  { id: "moonshot", builtin_id: "moonshot", category: "official", badge: "KM", name: "Moonshot (Kimi)", desc: "月之暗面官方 · Kimi K2 / Kimi 视觉", protocol: "openai", default_base_url: "https://api.moonshot.cn/v1" },
+  { id: "zhipu", builtin_id: "", category: "official", badge: "ZP", name: "智谱 GLM", desc: "BigModel 官方 · GLM-4.5 / GLM-4V-Plus", protocol: "openai", default_base_url: "https://open.bigmodel.cn/api/paas/v4" },
+  { id: "xai", builtin_id: "", category: "official", badge: "XA", name: "xAI Grok", desc: "xAI 官方直连 · Grok-3 / Grok-3 Mini", protocol: "openai", default_base_url: "https://api.x.ai/v1" },
+  { id: "openrouter", builtin_id: "openrouter", category: "relay", badge: "OR", name: "OpenRouter", desc: "全球多模型统一路由 · Claude / GPT / Gemini", protocol: "openai", default_base_url: "https://openrouter.ai/api/v1" },
+  { id: "siliconflow", builtin_id: "", category: "relay", badge: "SF", name: "SiliconFlow (硅基流动)", desc: "国内高速聚合 · DeepSeek V3/R1 / Qwen-VL", protocol: "openai", default_base_url: "https://api.siliconflow.cn/v1" },
+  { id: "aihubmix", builtin_id: "", category: "relay", badge: "AH", name: "AIHubMix", desc: "全模型企业级聚合中转 · 支持一键拉取列表", protocol: "openai", default_base_url: "https://aihubmix.com/v1" },
+  { id: "302ai", builtin_id: "", category: "relay", badge: "302", name: "302.AI", desc: "按量聚合网关 · GPT / Claude / 视觉模型", protocol: "openai", default_base_url: "https://api.302.ai/v1" },
+  { id: "openai_relay", builtin_id: "", category: "relay", badge: "API", name: "NewAPI / RightCode 中转", desc: "任意 OpenAI 兼容中转站（OneAPI / NewAPI / 自建网关）", protocol: "openai", default_base_url: "" },
+  { id: "anthropic_relay", builtin_id: "", category: "relay", badge: "CC", name: "Claude Code 原生中转", desc: "Anthropic /v1/messages 原生协议镜像与专属线路", protocol: "anthropic", default_base_url: "" },
+  { id: "ollama", builtin_id: "", category: "local", badge: "OL", name: "Ollama 本地模型", desc: "本机 11434 端口 · 支持免密钥拉取已装模型", protocol: "openai", default_base_url: "http://127.0.0.1:11434/v1" },
+  { id: "lmstudio", builtin_id: "", category: "local", badge: "LM", name: "LM Studio 本地服务", desc: "本机 1234 端口 · OpenAI 兼容推理服务", protocol: "openai", default_base_url: "http://127.0.0.1:1234/v1" },
+  { id: "vllm", builtin_id: "", category: "local", badge: "VL", name: "vLLM / SGLang 私有推理", desc: "私有 GPU 推理节点（默认 8000 端口）", protocol: "openai", default_base_url: "http://127.0.0.1:8000/v1" },
+];
+
 const agentState = {
   open: false,
   wide: false,
@@ -139,6 +160,11 @@ const agentState = {
   hasApiKey: false,
   maskedKey: "",
   providers: FALLBACK_AGENT_PROVIDERS.map((p) => ({ ...p, models: p.models.map((m) => ({ ...m })) })),
+  presets: FALLBACK_AGENT_PRESETS.map((p) => ({ ...p })),
+  editingProviderId: "",
+  editorExpanded: false,
+  _cfgHydrated: false,
+  presetCategory: "all",
   streaming: false,
   abortCtrl: null,
   pendingTakeover: null,
@@ -182,7 +208,7 @@ function renderComposerModelSelect() {
   const sel = $("agentModelSelect");
   if (!sel) return;
   const list = getAgentProviders();
-  const visibleProviders = list.filter((p) => p.has_api_key || p.id === agentState.provider);
+  const visibleProviders = list.filter((p) => p.has_api_key || p.is_local || p.id === agentState.provider);
   const groupsHtml = visibleProviders.map((p) => {
     const models = Array.isArray(p.models) ? [...p.models] : [];
     if (p.id === agentState.provider && agentState.model && !models.some((m) => m.id === agentState.model)) {
@@ -200,6 +226,186 @@ function renderComposerModelSelect() {
   sel.title = sel.options[sel.selectedIndex]?.text || "";
 }
 
+function _providerHostLabel(rawUrl) {
+  const u = String(rawUrl || "").trim();
+  if (!u) return "待填接口地址";
+  try {
+    const parsed = new URL(u);
+    return parsed.host + (parsed.pathname && parsed.pathname !== "/" && parsed.pathname !== "/v1" ? parsed.pathname.replace(/\/+$/, "") : "");
+  } catch (_) {
+    return u.replace(/^https?:\/\//i, "").slice(0, 36);
+  }
+}
+
+function getVisibleSwitcherProviders() {
+  const list = getAgentProviders();
+  return list.filter((p) => (
+    Boolean(p.has_api_key)
+    || Boolean(p.deletable)
+    || Boolean(p.custom_base_url)
+    || Boolean(p.is_local)
+    || p.id === agentState.provider
+    || (agentState.editorExpanded && p.id === agentState.editingProviderId)
+  ));
+}
+
+function setProviderEditorExpanded(expanded, targetProviderId = "") {
+  agentState.editorExpanded = Boolean(expanded);
+  if (targetProviderId) {
+    agentState.editingProviderId = targetProviderId;
+    syncProviderFormScope("settings", targetProviderId);
+  }
+  const body = $("sProviderEditorBody");
+  const btn = $("sToggleEditorBtn");
+  if (body) body.hidden = !agentState.editorExpanded;
+  if (btn) {
+    btn.setAttribute("aria-expanded", agentState.editorExpanded ? "true" : "false");
+    btn.textContent = agentState.editorExpanded ? "收起编辑" : "展开参数编辑";
+  }
+  renderProviderSwitcherUI();
+}
+
+function renderPresetCatalogUI() {
+  const grid = $("sPresetGrid");
+  if (!grid) return;
+  const presets = Array.isArray(agentState.presets) && agentState.presets.length
+    ? agentState.presets
+    : FALLBACK_AGENT_PRESETS;
+  const cat = agentState.presetCategory || "all";
+  document.querySelectorAll("#sPresetCatTabs [data-preset-cat]").forEach((tab) => {
+    tab.classList.toggle("active", tab.dataset.presetCat === cat);
+  });
+  const filtered = cat === "all" ? presets : presets.filter((p) => p.category === cat);
+  const byId = new Map(getAgentProviders().map((p) => [p.id, p]));
+  const tilesHtml = filtered.map((pr) => {
+    const builtin = pr.builtin_id ? byId.get(pr.builtin_id) : null;
+    const protoCls = pr.protocol === "anthropic" ? "proto-anthropic" : (pr.category === "local" ? "cat-local" : "");
+    const protoTag = pr.protocol === "anthropic" ? "Anthropic" : (pr.category === "local" ? "Local" : "OpenAI");
+    const protoTagCls = pr.protocol === "anthropic" ? "anthropic" : (pr.category === "local" ? "local" : "");
+    const extraHint = builtin?.has_api_key ? " · 点击再添新线路" : "";
+    return `<button type="button" class="ai-preset-tile" data-preset-id="${esc(pr.id)}">
+      <span class="ai-pcard-avatar ${protoCls}">${esc(pr.badge || "AI")}</span>
+      <span class="ai-preset-tile-body">
+        <span class="ai-preset-tile-top">
+          <span class="ai-preset-tile-name">${esc(pr.name)}</span>
+          <span class="ai-proto-tag ${protoTagCls}">${esc(protoTag)}</span>
+        </span>
+        <span class="ai-preset-tile-desc">${esc((pr.desc || pr.default_base_url || "") + extraHint)}</span>
+      </span>
+    </button>`;
+  }).join("");
+  const blankHtml = `<button type="button" class="ai-preset-tile is-blank" data-preset-id="__blank__">
+    <span class="ai-pcard-avatar">+</span>
+    <span class="ai-preset-tile-body">
+      <span class="ai-preset-tile-top"><span class="ai-preset-tile-name">空白自定义接口</span></span>
+      <span class="ai-preset-tile-desc">手动填写任意 OpenAI / Anthropic 兼容网关</span>
+    </span>
+  </button>`;
+  grid.innerHTML = tilesHtml + blankHtml;
+}
+
+function renderProviderSwitcherUI() {
+  const wrap = $("sProviderCardsList");
+  if (!wrap) return;
+  const all = getAgentProviders();
+  const configuredCount = all.filter((p) => p.has_api_key || p.is_local).length;
+  if ($("sProviderCountBadge")) {
+    $("sProviderCountBadge").textContent = configuredCount > 0
+      ? `已配 ${configuredCount} 条线路`
+      : "尚未配置密钥";
+  }
+
+  const editorBody = $("sProviderEditorBody");
+  const toggleBtn = $("sToggleEditorBtn");
+  const isExpanded = Boolean(agentState.editorExpanded);
+  if (editorBody) editorBody.hidden = !isExpanded;
+  if (toggleBtn) {
+    toggleBtn.setAttribute("aria-expanded", isExpanded ? "true" : "false");
+    toggleBtn.textContent = isExpanded ? "收起编辑" : "展开参数编辑";
+  }
+
+  const editingId = agentState.editingProviderId || $("sAgentProvider")?.value || agentState.provider;
+  const editingProv = findAgentProvider(editingId);
+  if ($("sEditorTargetPill") && editingProv) {
+    $("sEditorTargetPill").textContent = editingProv.name;
+  }
+  if ($("sSaveOnlyProviderBtn")) {
+    $("sSaveOnlyProviderBtn").hidden = editingId === agentState.provider;
+  }
+  const saveLabelEl = $("sSaveDeepseekBtn")?.querySelector("span");
+  if (saveLabelEl) {
+    saveLabelEl.textContent = editingId !== agentState.provider ? "保存并启用" : "保存 AI 配置";
+  }
+
+  const visible = getVisibleSwitcherProviders();
+  wrap.innerHTML = visible.map((p) => {
+    const isActive = p.id === agentState.provider;
+    const isEditing = Boolean(agentState.editorExpanded && p.id === editingId);
+    const isAnthropic = p.protocol === "anthropic";
+    const isLocal = Boolean(p.is_local) || p.category === "local";
+    const avatarCls = isAnthropic ? "proto-anthropic" : (isLocal ? "cat-local" : "");
+    const protoLabel = isAnthropic ? "Anthropic" : (isLocal ? "本地 OpenAI" : "OpenAI");
+    const protoCls = isAnthropic ? "anthropic" : (isLocal ? "local" : "");
+    const badgeTxt = p.badge || (p.name || "AI").slice(0, 2).toUpperCase();
+    const curModel = isActive ? (agentState.model || p.selected_model) : (p.selected_model || p.models?.[0]?.id || "");
+    const modelList = Array.isArray(p.models) ? [...p.models] : [];
+    if (curModel && !modelList.some((m) => m.id === curModel)) {
+      modelList.unshift({ id: curModel, label: curModel });
+    }
+    const modelOpts = modelList.map((m) => (
+      `<option value="${esc(m.id)}"${m.id === curModel ? " selected" : ""}>${esc(m.label || m.id)}</option>`
+    )).join("");
+    const hostTxt = _providerHostLabel(p.base_url || p.default_base_url);
+    const showLocalKeyless = isLocal && (!p.has_api_key || p.masked_key === "••••");
+    const keyHtml = showLocalKeyless
+      ? `<span class="ai-pcard-key local-tag">本地免密</span>`
+      : (p.has_api_key
+        ? `<span class="ai-pcard-key">${esc(p.masked_key)}</span>`
+        : `<span class="ai-pcard-key missing">待填密钥</span>`);
+
+    let latHtml = "";
+    if (p.last_test_ok === true && typeof p.last_latency_ms === "number") {
+      const slow = p.last_latency_ms >= 1200;
+      latHtml = `<span class="ai-lat-pill ${slow ? "slow" : "ok"}" title="最近连通测速延迟">${p.last_latency_ms} ms</span>`;
+    } else if (p.last_test_ok === false) {
+      latHtml = `<span class="ai-lat-pill err" title="${esc(p.last_test_error || "最近一次连通测试失败")}">测速异常</span>`;
+    }
+
+    const canRemove = Boolean(p.deletable || p.has_api_key || p.custom_base_url);
+    const removeTitle = p.deletable ? "删除此线路" : "清空此内置厂商的已存密钥";
+    const removeText = p.deletable ? "删除" : "清空";
+
+    return `<div class="ai-pcard${isActive ? " is-active" : ""}${isEditing ? " is-editing" : ""}" data-pcard-id="${esc(p.id)}">
+      <div class="ai-pcard-top">
+        <div class="ai-pcard-main">
+          <span class="ai-pcard-avatar ${avatarCls}">${esc(badgeTxt)}</span>
+          <div class="ai-pcard-row1">
+            <span class="ai-pcard-name" title="${esc(p.name)}">${esc(p.name)}</span>
+            <span class="ai-proto-tag ${protoCls}">${esc(protoLabel)}</span>
+            ${isActive ? `<span class="ai-active-badge">当前使用</span>` : ""}
+            ${!isActive && isEditing ? `<span class="ai-editing-badge">编辑中</span>` : ""}
+          </div>
+        </div>
+        <div class="ai-pcard-actions">
+          ${latHtml}
+          ${isActive ? "" : `<button type="button" class="ai-pcard-btn enable" data-pcard-act="activate" data-pid="${esc(p.id)}" title="一键切换为当前 AI 中控默认线路">启用</button>`}
+          <button type="button" class="ai-pcard-btn" data-pcard-act="test" data-pid="${esc(p.id)}" title="测试该线路连通性与响应延迟">测速</button>
+          <button type="button" class="ai-pcard-btn" data-pcard-act="edit" data-pid="${esc(p.id)}" title="展开编辑 Base URL、模型与密钥">编辑</button>
+          <button type="button" class="ai-pcard-btn" data-pcard-act="dup" data-pid="${esc(p.id)}" title="复制一份同配置备用线路（方便绑定不同模型或备用 Key）">复制</button>
+          ${canRemove ? `<button type="button" class="ai-pcard-btn danger" data-pcard-act="remove" data-pid="${esc(p.id)}" title="${esc(removeTitle)}">${removeText}</button>` : ""}
+        </div>
+      </div>
+      <div class="ai-pcard-row2">
+        <select class="ai-pcard-model-sel" data-pcard-model="${esc(p.id)}" aria-label="切换该线路默认模型" title="直接切换该线路使用的模型">${modelOpts}</select>
+        <span class="ai-pcard-sep">·</span>
+        <span class="ai-pcard-host" title="${esc(p.base_url || p.default_base_url || "")}">${esc(hostTxt)}</span>
+        <span class="ai-pcard-sep">·</span>
+        ${keyHtml}
+      </div>
+    </div>`;
+  }).join("");
+}
+
 function syncProviderFormScope(scope, providerId, preferredModel = "") {
   const isSettings = scope === "settings";
   const provSel = $(isSettings ? "sAgentProvider" : "agentQuickProvider");
@@ -212,6 +418,9 @@ function syncProviderFormScope(scope, providerId, preferredModel = "") {
 
   const list = getAgentProviders();
   const prov = findAgentProvider(providerId || agentState.provider);
+  if (isSettings) {
+    agentState.editingProviderId = prov.id;
+  }
   provSel.innerHTML = list.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}${p.has_api_key ? " · 已配" : ""}</option>`).join("");
   provSel.value = prov.id;
 
@@ -223,10 +432,11 @@ function syncProviderFormScope(scope, providerId, preferredModel = "") {
   const isCustomProv = isCustomAgentProvider(prov);
   const inPreset = presetModels.some((m) => m.id === activeMod);
   const hasFetched = Number(prov.fetched_count || 0) > 0;
-  const useCustom = (isCustomProv && !hasFetched) || (Boolean(activeMod) && !inPreset);
+  const hasCuratedPreset = Boolean(prov.preset_id) && presetModels.length > 0;
+  const useCustom = (isCustomProv && !hasFetched && !hasCuratedPreset) || (Boolean(activeMod) && !inPreset);
   modSel.value = useCustom && !inPreset ? "__custom__" : (inPreset ? activeMod : (presetModels[0]?.id || "__custom__"));
   if (customWrap && customInput) {
-    const showCustom = (isCustomProv && !hasFetched) || modSel.value === "__custom__";
+    const showCustom = (isCustomProv && !hasFetched && !hasCuratedPreset) || modSel.value === "__custom__";
     customWrap.hidden = !showCustom;
     if (showCustom && activeMod && (!inPreset || isCustomProv)) {
       customInput.value = activeMod;
@@ -251,7 +461,7 @@ function syncProviderFormScope(scope, providerId, preferredModel = "") {
     }
   }
   if (baseInput) {
-    baseInput.placeholder = prov.default_base_url || "https://api.openai.com/v1";
+    baseInput.placeholder = prov.base_url_placeholder || prov.default_base_url || "https://api.openai.com/v1";
     baseInput.value = prov.base_url || prov.default_base_url || "";
   }
   if (keyInput) {
@@ -264,11 +474,16 @@ function syncProviderFormScope(scope, providerId, preferredModel = "") {
     $("agentKeySavedTag").textContent = prov.has_api_key ? `已连接 · ${prov.masked_key}` : "未配置";
     $("agentKeySavedTag").className = "agent-pill " + (prov.has_api_key ? "ok" : "warn");
   }
+  const activeProv = findAgentProvider(agentState.provider);
   if (isSettings && $("sAgentKeyBadge")) {
-    $("sAgentKeyBadge").textContent = prov.has_api_key
-      ? `${prov.name} · ${prov.masked_key}`
-      : `${prov.name} · 未配置`;
-    $("sAgentKeyBadge").className = "agent-pill " + (prov.has_api_key ? "ok" : "warn");
+    $("sAgentKeyBadge").textContent = (activeProv.has_api_key || activeProv.is_local)
+      ? `${activeProv.name} · ${activeProv.masked_key || "本地免密"}`
+      : `${activeProv.name} · 未配置`;
+    $("sAgentKeyBadge").className = "agent-pill " + ((activeProv.has_api_key || activeProv.is_local) ? "ok" : "warn");
+  }
+  if (isSettings) {
+    renderProviderSwitcherUI();
+    renderPresetCatalogUI();
   }
 }
 
@@ -277,6 +492,10 @@ function applyAgentConfigPayload(cfg) {
   if (Array.isArray(cfg.providers) && cfg.providers.length) {
     agentState.providers = cfg.providers;
   }
+  if (Array.isArray(cfg.presets) && cfg.presets.length) {
+    agentState.presets = cfg.presets;
+  }
+  const prevActive = agentState.provider;
   agentState.provider = cfg.provider || "deepseek";
   agentState.providerName = cfg.provider_name || findAgentProvider(agentState.provider).name;
   agentState.baseUrl = cfg.base_url || findAgentProvider(agentState.provider).base_url || "";
@@ -287,10 +506,38 @@ function applyAgentConfigPayload(cfg) {
   agentState.supportsVision = cfg.supports_vision || "unknown";
   agentState.mode = cfg.mode || "confirm_account";
   agentState.inputMode = cfg.input_mode || "auto";
+
+  const hasConfigured = agentState.providers.some((p) => p.has_api_key || p.is_local);
+  if (!agentState._cfgHydrated) {
+    agentState._cfgHydrated = true;
+    agentState.editorExpanded = !hasConfigured;
+  }
+  const targetEditId = (
+    agentState.editingProviderId
+    && agentState.providers.some((p) => p.id === agentState.editingProviderId)
+    && agentState.provider === prevActive
+  )
+    ? agentState.editingProviderId
+    : agentState.provider;
   syncProviderFormScope("quick", agentState.provider, agentState.model);
-  syncProviderFormScope("settings", agentState.provider, agentState.model);
+  syncProviderFormScope("settings", targetEditId, targetEditId === agentState.provider ? agentState.model : "");
   syncAgentModeUI();
 }
+
+window.openAiProviderEditor = function openAiProviderEditor(providerId = "", opts = {}) {
+  const pid = providerId || agentState.provider;
+  if (opts.openPresets && $("sPresetDrawer")) {
+    $("sPresetDrawer").hidden = false;
+    renderPresetCatalogUI();
+  }
+  setProviderEditorExpanded(true, pid);
+  setTimeout(() => {
+    const prov = findAgentProvider(pid);
+    const targetInput = (!prov.base_url && !prov.default_base_url) ? $("sAgentBaseUrl") : $("sDeepseekKey");
+    targetInput?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    targetInput?.focus?.();
+  }, 60);
+};
 
 const _WELCOME_LINES = [
   { match: (h) => h >= 5 && h < 9, text: "晨光初起，窗已推开" },
@@ -370,11 +617,12 @@ function syncAgentModeUI() {
     $("agentKeySavedTag").textContent = agentState.hasApiKey ? `已连接 · ${agentState.maskedKey}` : "未配置";
     $("agentKeySavedTag").className = "agent-pill " + (agentState.hasApiKey ? "ok" : "warn");
   }
-  if ($("sAgentProvider")?.value === agentState.provider && $("sAgentKeyBadge")) {
-    $("sAgentKeyBadge").textContent = agentState.hasApiKey
-      ? `${agentState.providerName} · ${agentState.maskedKey}`
+  if ($("sAgentKeyBadge")) {
+    const ready = Boolean(agentState.hasApiKey || activeProv.is_local);
+    $("sAgentKeyBadge").textContent = ready
+      ? `${agentState.providerName} · ${agentState.maskedKey || "本地免密"}`
       : `${agentState.providerName} · 未配置`;
-    $("sAgentKeyBadge").className = "agent-pill " + (agentState.hasApiKey ? "ok" : "warn");
+    $("sAgentKeyBadge").className = "agent-pill " + (ready ? "ok" : "warn");
   }
   renderAgentWelcomeState(false);
 }
@@ -428,11 +676,7 @@ function renderAgentNoticeEl(ev) {
       go("settings");
       window.openSettingsSection?.("ai");
       setTimeout(() => {
-        const provEl = $("sAgentProvider");
-        if (provEl) {
-          provEl.scrollIntoView({ block: "center", behavior: "smooth" });
-          provEl.focus();
-        }
+        window.openAiProviderEditor?.(agentState.provider);
       }, 100);
     };
     box.appendChild(btn);

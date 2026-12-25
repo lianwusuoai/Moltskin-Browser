@@ -651,7 +651,7 @@ $("agentModelSelect").onchange = async (e) => {
     renderComposerModelSelect();
     go("settings");
     window.openSettingsSection?.("ai");
-    setTimeout(() => $("sDeepseekKey")?.focus(), 80);
+    setTimeout(() => window.openAiProviderEditor?.("", { openPresets: true }), 80);
     return;
   }
   try {
@@ -684,7 +684,8 @@ function bindProviderFormEvents(scope) {
     modSel.onchange = () => {
       const provObj = findAgentProvider(provSel?.value);
       const hasFetched = Number(provObj?.fetched_count || 0) > 0;
-      const showCustom = (isCustomAgentProvider(provObj) && !hasFetched) || modSel.value === "__custom__";
+      const hasCuratedPreset = Boolean(provObj?.preset_id) && Array.isArray(provObj?.models) && provObj.models.length > 0;
+      const showCustom = (isCustomAgentProvider(provObj) && !hasFetched && !hasCuratedPreset) || modSel.value === "__custom__";
       if (customWrap) customWrap.hidden = !showCustom;
       if (showCustom && customInput) customInput.focus();
     };
@@ -713,7 +714,7 @@ function collectAgentFormPayload(scope) {
   return { prov, finalModel, baseUrl, rawKey, keyInput, modeVal, customName, customProtocol };
 }
 
-async function saveAgentProviderFrom(scope) {
+async function saveAgentProviderFrom(scope, { activate = true } = {}) {
   const hintEl = $(scope === "settings" ? "sAgentTestResult" : "agentQuickHintText");
   try {
     const { prov, finalModel, baseUrl, rawKey, keyInput, modeVal, customName, customProtocol } = collectAgentFormPayload(scope);
@@ -723,6 +724,7 @@ async function saveAgentProviderFrom(scope) {
       api_key: rawKey || undefined,
       model: finalModel,
       mode: modeVal,
+      activate,
     };
     if (customName) body.name = customName;
     if (customProtocol) body.protocol = customProtocol;
@@ -731,11 +733,15 @@ async function saveAgentProviderFrom(scope) {
       body: JSON.stringify(body),
     });
     if (keyInput) keyInput.value = "";
+    if (activate) agentState.editingProviderId = prov;
     applyAgentConfigPayload(cfg);
-    const msg = `✓ 已切换至 ${cfg.provider_name}（${cfg.model_label || cfg.model}${cfg.masked_key ? " · " + cfg.masked_key : ""}）`;
+    const savedProv = findAgentProvider(prov);
+    const msg = activate
+      ? `✓ 已启用 ${cfg.provider_name}（${cfg.model_label || cfg.model}${cfg.masked_key ? " · " + cfg.masked_key : ""}）`
+      : `✓ 已保存「${savedProv.name}」备用线路参数（当前仍使用 ${cfg.provider_name}）`;
     if (hintEl) hintEl.textContent = msg;
-    toast(`${cfg.provider_name} 接口配置已保存`);
-    if (scope === "quick" && cfg.has_api_key) $("agentQuickCfg").hidden = true;
+    toast(activate ? `${cfg.provider_name} 接口配置已保存并启用` : `${savedProv.name} 参数已保存`);
+    if (scope === "quick" && cfg.has_api_key && $("agentQuickCfg")) $("agentQuickCfg").hidden = true;
   } catch (err) {
     if (hintEl) hintEl.textContent = `✕ ${err.message}`;
     toast(err.message, true);
@@ -760,10 +766,15 @@ async function testAgentProviderFrom(scope, btn) {
         protocol: customProtocol || undefined,
       }),
     });
+    if (res?.config) applyAgentConfigPayload(res.config);
     const msg = `✓ ${res.provider_name || prov} 接口连通正常（${res.model} · ${res.latency_ms}ms）`;
     if (hintEl) hintEl.textContent = msg;
     toast(msg);
   } catch (err) {
+    try {
+      const latestCfg = await api("/agent/config");
+      if (latestCfg) applyAgentConfigPayload(latestCfg);
+    } catch (_) {}
     if (hintEl) hintEl.textContent = `✕ ${err.message}`;
     toast(err.message, true);
   } finally {
@@ -821,36 +832,310 @@ async function fetchAgentModelsFrom(scope, btn) {
   }
 }
 
-$("sSaveDeepseekBtn").onclick = () => saveAgentProviderFrom("settings");
+$("sSaveDeepseekBtn").onclick = () => saveAgentProviderFrom("settings", { activate: true });
+if ($("sSaveOnlyProviderBtn")) {
+  $("sSaveOnlyProviderBtn").onclick = () => saveAgentProviderFrom("settings", { activate: false });
+}
 $("sTestDeepseekBtn").onclick = (e) => testAgentProviderFrom("settings", e.currentTarget);
 $("sFetchModelsBtn").onclick = (e) => fetchAgentModelsFrom("settings", e.currentTarget);
+
+async function createBlankCustomProvider({ activate = false } = {}) {
+  const res = await api("/agent/providers", {
+    method: "POST",
+    body: JSON.stringify({ activate }),
+  });
+  if (res?.id) agentState.editingProviderId = res.id;
+  if (res?.config) applyAgentConfigPayload(res.config);
+  if ($("sPresetDrawer")) $("sPresetDrawer").hidden = true;
+  setProviderEditorExpanded(true, res?.id || "");
+  const nameInput = $("sAgentCustomName");
+  if (nameInput) {
+    nameInput.focus();
+    nameInput.select();
+  }
+  if ($("sAgentTestResult")) {
+    $("sAgentTestResult").textContent = `已新增「${res?.provider?.name || "自定义兼容接口"}」，填写名称、Base URL 与 API Key 后保存即可`;
+  }
+  toast(`已新增自定义接口：${res?.provider?.name || ""}`);
+}
 
 if ($("sAddCustomProviderBtn")) {
   $("sAddCustomProviderBtn").onclick = async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
     try {
-      const res = await api("/agent/providers", {
-        method: "POST",
-        body: JSON.stringify({ activate: true }),
-      });
-      if (res?.config) applyAgentConfigPayload(res.config);
-      if (res?.id) syncProviderFormScope("settings", res.id);
-      const nameInput = $("sAgentCustomName");
-      if (nameInput) {
-        nameInput.focus();
-        nameInput.select();
-      }
-      if ($("sAgentTestResult")) {
-        $("sAgentTestResult").textContent = `已新增「${res?.provider?.name || "自定义兼容接口"}」，填写名称、Base URL 与 API Key 后保存即可`;
-      }
-      toast(`已新增自定义接口：${res?.provider?.name || ""}`);
+      await createBlankCustomProvider({ activate: false });
     } catch (err) {
       toast(err.message, true);
     } finally {
       btn.disabled = false;
     }
   };
+}
+
+// CC-Switch Preset Drawer & Visual Switcher Card Actions
+if ($("sOpenPresetBtn")) {
+  $("sOpenPresetBtn").onclick = () => {
+    const drawer = $("sPresetDrawer");
+    if (!drawer) return;
+    drawer.hidden = !drawer.hidden;
+    if (!drawer.hidden) renderPresetCatalogUI();
+  };
+}
+if ($("sClosePresetBtn")) {
+  $("sClosePresetBtn").onclick = () => {
+    if ($("sPresetDrawer")) $("sPresetDrawer").hidden = true;
+  };
+}
+if ($("sPresetCatTabs")) {
+  $("sPresetCatTabs").onclick = (e) => {
+    const tab = e.target.closest("[data-preset-cat]");
+    if (!tab) return;
+    agentState.presetCategory = tab.dataset.presetCat || "all";
+    renderPresetCatalogUI();
+  };
+}
+if ($("sPresetGrid")) {
+  $("sPresetGrid").onclick = async (e) => {
+    const tile = e.target.closest("[data-preset-id]");
+    if (!tile) return;
+    const presetId = tile.dataset.presetId;
+    if (presetId === "__blank__") {
+      try { await createBlankCustomProvider({ activate: false }); } catch (err) { toast(err.message, true); }
+      return;
+    }
+    const presets = Array.isArray(agentState.presets) && agentState.presets.length ? agentState.presets : FALLBACK_AGENT_PRESETS;
+    const preset = presets.find((p) => p.id === presetId);
+    if (!preset) return;
+    const existingBuiltin = preset.builtin_id ? findAgentProvider(preset.builtin_id) : null;
+    if (existingBuiltin && existingBuiltin.id === preset.builtin_id && !existingBuiltin.has_api_key && !existingBuiltin.custom_base_url) {
+      if ($("sPresetDrawer")) $("sPresetDrawer").hidden = true;
+      setProviderEditorExpanded(true, existingBuiltin.id);
+      setTimeout(() => $("sDeepseekKey")?.focus(), 50);
+      if ($("sAgentTestResult")) {
+        $("sAgentTestResult").textContent = `已选择「${existingBuiltin.name}」，填写 API Key 后保存即可启用`;
+      }
+      return;
+    }
+    tile.disabled = true;
+    try {
+      const hasAnyActiveKey = getAgentProviders().some((p) => p.has_api_key || p.is_local);
+      const isLocalPreset = preset.category === "local";
+      const res = await api("/agent/providers", {
+        method: "POST",
+        body: JSON.stringify({
+          preset_id: preset.id,
+          activate: !hasAnyActiveKey || (isLocalPreset && !hasAnyActiveKey),
+        }),
+      });
+      if (res?.id) agentState.editingProviderId = res.id;
+      if (res?.config) applyAgentConfigPayload(res.config);
+      if ($("sPresetDrawer")) $("sPresetDrawer").hidden = true;
+      setProviderEditorExpanded(true, res?.id || "");
+      setTimeout(() => {
+        const focusEl = !res?.provider?.base_url ? $("sAgentBaseUrl") : $("sDeepseekKey");
+        focusEl?.focus();
+      }, 50);
+      if ($("sAgentTestResult")) {
+        $("sAgentTestResult").textContent = `已从预设添加「${res?.provider?.name || preset.name}」，补全接口地址或密钥后即可测速与启用`;
+      }
+      toast(`已添加供应商线路：${res?.provider?.name || preset.name}`);
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      tile.disabled = false;
+    }
+  };
+}
+
+if ($("sProviderEditorHead")) {
+  $("sProviderEditorHead").onclick = (e) => {
+    if (e.target.closest("select, input")) return;
+    setProviderEditorExpanded(!agentState.editorExpanded);
+  };
+}
+
+if ($("sSpeedtestAllBtn")) {
+  $("sSpeedtestAllBtn").onclick = async (e) => {
+    const btn = e.currentTarget;
+    const targets = getVisibleSwitcherProviders().filter((p) => p.has_api_key || p.is_local);
+    if (!targets.length) {
+      toast("请先至少为一条线路配置 API Key 后再执行测速", true);
+      return;
+    }
+    btn.disabled = true;
+    const span = btn.querySelector("span") || btn;
+    const origTxt = span.textContent;
+    span.textContent = `测速中 (0/${targets.length})…`;
+    let done = 0;
+    let okCount = 0;
+    await Promise.all(targets.map(async (p) => {
+      try {
+        await api("/agent/test", {
+          method: "POST",
+          body: JSON.stringify({ provider: p.id }),
+        });
+        okCount += 1;
+      } catch (_) {
+        // telemetry persisted on backend
+      } finally {
+        done += 1;
+        span.textContent = `测速中 (${done}/${targets.length})…`;
+      }
+    }));
+    try {
+      const latestCfg = await api("/agent/config");
+      if (latestCfg) applyAgentConfigPayload(latestCfg);
+    } catch (_) {}
+    btn.disabled = false;
+    span.textContent = origTxt;
+    const summary = `批量测速完成：${okCount}/${targets.length} 条线路连通正常`;
+    if ($("sAgentTestResult")) $("sAgentTestResult").textContent = summary;
+    toast(summary, okCount === 0);
+  };
+}
+
+const _pcardRemoveTimers = new Map();
+if ($("sProviderCardsList")) {
+  $("sProviderCardsList").addEventListener("change", async (e) => {
+    const sel = e.target.closest("[data-pcard-model]");
+    if (!sel) return;
+    const pid = sel.dataset.pcardModel;
+    const nextMod = sel.value;
+    if (!pid || !nextMod) return;
+    try {
+      const isAct = pid === agentState.provider;
+      const cfg = await api("/agent/config", {
+        method: "PUT",
+        body: JSON.stringify({ provider: pid, model: nextMod, activate: isAct }),
+      });
+      applyAgentConfigPayload(cfg);
+      const pName = findAgentProvider(pid)?.name || pid;
+      toast(`${pName} 默认模型已切换为 ${sel.options[sel.selectedIndex]?.text || nextMod}`);
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+
+  $("sProviderCardsList").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-pcard-act]");
+    if (!btn) return;
+    const act = btn.dataset.pcardAct;
+    const pid = btn.dataset.pid;
+    const prov = findAgentProvider(pid);
+    if (!pid || !prov) return;
+
+    if (act === "edit") {
+      setProviderEditorExpanded(true, pid);
+      setTimeout(() => {
+        const focusEl = (!prov.base_url && !prov.default_base_url) ? $("sAgentBaseUrl") : $("sDeepseekKey");
+        focusEl?.focus();
+      }, 40);
+      return;
+    }
+
+    if (act === "activate") {
+      if (!prov.has_api_key && !prov.is_local) {
+        setProviderEditorExpanded(true, pid);
+        setTimeout(() => $("sDeepseekKey")?.focus(), 40);
+        toast(`请先填写「${prov.name}」的 API Key 后再启用`, true);
+        return;
+      }
+      btn.disabled = true;
+      try {
+        const cfg = await api("/agent/config", {
+          method: "PUT",
+          body: JSON.stringify({ provider: pid, activate: true }),
+        });
+        agentState.editingProviderId = pid;
+        applyAgentConfigPayload(cfg);
+        toast(`已切换至 ${cfg.provider_name}（${cfg.model_label || cfg.model}）`);
+      } catch (err) {
+        toast(err.message, true);
+      } finally {
+        btn.disabled = false;
+      }
+      return;
+    }
+
+    if (act === "test") {
+      if (!prov.has_api_key && !prov.is_local) {
+        setProviderEditorExpanded(true, pid);
+        setTimeout(() => $("sDeepseekKey")?.focus(), 40);
+        toast(`请先填写「${prov.name}」的 API Key 后再测速`, true);
+        return;
+      }
+      btn.disabled = true;
+      const orig = btn.textContent;
+      btn.textContent = "测速…";
+      try {
+        const res = await api("/agent/test", {
+          method: "POST",
+          body: JSON.stringify({ provider: pid }),
+        });
+        if (res?.config) applyAgentConfigPayload(res.config);
+        toast(`✓ ${prov.name} 连通正常（${res.latency_ms} ms）`);
+      } catch (err) {
+        try {
+          const latestCfg = await api("/agent/config");
+          if (latestCfg) applyAgentConfigPayload(latestCfg);
+        } catch (_) {}
+        toast(err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+      return;
+    }
+
+    if (act === "dup") {
+      btn.disabled = true;
+      try {
+        const res = await api(`/agent/providers/${encodeURIComponent(pid)}/duplicate`, {
+          method: "POST",
+          body: JSON.stringify({ activate: false }),
+        });
+        if (res?.id) agentState.editingProviderId = res.id;
+        if (res?.config) applyAgentConfigPayload(res.config);
+        setProviderEditorExpanded(true, res?.id || "");
+        toast(`已复制线路：${res?.provider?.name || ""}`);
+      } catch (err) {
+        toast(err.message, true);
+      } finally {
+        btn.disabled = false;
+      }
+      return;
+    }
+
+    if (act === "remove") {
+      if (btn.dataset.armed !== "1") {
+        btn.dataset.armed = "1";
+        btn.classList.add("armed");
+        btn.textContent = prov.deletable ? "确认删除" : "确认清空";
+        clearTimeout(_pcardRemoveTimers.get(pid));
+        _pcardRemoveTimers.set(pid, setTimeout(() => {
+          btn.dataset.armed = "0";
+          btn.classList.remove("armed");
+          btn.textContent = prov.deletable ? "删除" : "清空";
+        }, 3000));
+        return;
+      }
+      clearTimeout(_pcardRemoveTimers.get(pid));
+      btn.disabled = true;
+      try {
+        const res = prov.deletable
+          ? await api(`/agent/providers/${encodeURIComponent(pid)}`, { method: "DELETE" })
+          : await api(`/agent/providers/${encodeURIComponent(pid)}/clear`, { method: "POST" });
+        if (agentState.editingProviderId === pid) agentState.editingProviderId = "";
+        if (res?.config) applyAgentConfigPayload(res.config);
+        toast(prov.deletable ? `已删除线路：${prov.name}` : `已清空 ${prov.name} 密钥配置`);
+      } catch (err) {
+        toast(err.message, true);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+  });
 }
 
 let _delCustomArmTimer = null;
