@@ -183,6 +183,93 @@
             </div>
           </div>
 
+          <div class="panel" data-st-cat="general" id="nativeTranslateCard">
+            <div class="panel-head st-panel-head">
+              <span>Chrome 原生网页翻译</span>
+              <span class="st-panel-sub">免插件 · 不走代理 · 右键或地址栏一键整页翻译</span>
+            </div>
+            <div class="panel-body">
+              <div class="pref-list">
+                <div class="pref-row">
+                  <div class="pref-copy">
+                    <div class="pref-title">开启原生整页翻译</div>
+                    <div class="pref-desc">开启后，新启动的浏览器窗口自带原生地址栏翻译图标与右键整页翻译，不改变窗口语言指纹</div>
+                  </div>
+                  <div class="pref-ctrl">
+                    <div class="pref-seg" id="sNativeTrEnabledSeg" role="radiogroup" aria-label="开启原生整页翻译">
+                      <button type="button" class="active" data-native-tr-enabled="true" role="radio" aria-checked="true">开启</button>
+                      <button type="button" data-native-tr-enabled="false" role="radio" aria-checked="false">关闭</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="pref-row">
+                  <div class="pref-copy">
+                    <div class="pref-title">翻译引擎</div>
+                    <div class="pref-desc">全部请求经本机转发并本地缓存，不消耗住宅代理流量</div>
+                  </div>
+                  <div class="pref-ctrl">
+                    <select class="select" id="sNativeTrEngine" aria-label="翻译引擎" style="width:240px">
+                      <option value="auto">智能免配（Bing 优先 · 自动兜底）</option>
+                      <option value="bing">微软 Bing 翻译（国内直连）</option>
+                      <option value="google">Google 免费翻译</option>
+                      <option value="llm">AI 大模型精翻（复用已配模型）</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="pref-row">
+                  <div class="pref-copy">
+                    <div class="pref-title">目标翻译语言</div>
+                    <div class="pref-desc">右键翻译与原生弹窗默认译成的语言，不影响窗口指纹语言</div>
+                  </div>
+                  <div class="pref-ctrl">
+                    <select class="select" id="sNativeTrTarget" aria-label="目标翻译语言" style="width:180px" translate="no">
+                      <option value="zh-CN">简体中文</option>
+                      <option value="zh-TW">繁體中文</option>
+                      <option value="en">English</option>
+                      <option value="ja">日本語</option>
+                      <option value="ko">한국어</option>
+                      <option value="es">Español</option>
+                      <option value="fr">Français</option>
+                      <option value="de">Deutsch</option>
+                      <option value="ru">Русский</option>
+                      <option value="pt">Português</option>
+                      <option value="vi">Tiếng Việt</option>
+                      <option value="th">ไทย</option>
+                      <option value="id">Bahasa Indonesia</option>
+                      <option value="ar">العربية</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="pref-row">
+                  <div class="pref-copy">
+                    <div class="pref-title">翻译显示方式</div>
+                    <div class="pref-desc">切换 Chrome 原生整页替换或双语对照展示</div>
+                  </div>
+                  <div class="pref-ctrl">
+                    <div class="pref-seg" id="sNativeTrModeSeg" role="radiogroup" aria-label="翻译显示方式">
+                      <button type="button" class="active" data-native-tr-mode="replace" role="radio" aria-checked="true">原生替换</button>
+                      <button type="button" data-native-tr-mode="bilingual" role="radio" aria-checked="false">双语对照</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="pref-row">
+                  <div class="pref-copy">
+                    <div class="pref-title">连通测试与本地缓存</div>
+                    <div class="pref-desc" id="sNativeTrCacheDesc" data-no-i18n>本地已缓存 0 条译文</div>
+                  </div>
+                  <div class="pref-ctrl" style="display:flex;gap:8px;align-items:center">
+                    <button type="button" class="btn small" id="sNativeTrTestBtn">测试翻译</button>
+                    <button type="button" class="btn small" id="sNativeTrClearBtn">清空缓存</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div class="panel" data-st-cat="defaults" id="profileDefaultsCard">
             <div class="panel-head st-panel-head">
               <span>新建环境全局默认偏好模板</span>

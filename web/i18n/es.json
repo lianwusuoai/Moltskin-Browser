@@ -5553,7 +5553,27 @@
     "可核对请求头与硬件读数。外部编程智能体（Antigravity、Codex、Claude Code、Cursor、Windsurf）可通过内置 MCP Server 调用全部 71 个无痕操控工具：": "Verifica las cabeceras de solicitud y lecturas de hardware. Los agentes de programación externos (Antigravity, Codex, Claude Code, Cursor, Windsurf) pueden invocar las 71 herramientas de automatización sigilosa mediante el servidor MCP integrado:",
     "显示实时画面监视器": "Mostrar monitor de vista en vivo",
     "AI 沉浸全屏工作台": "Espacio de enfoque IA",
-    "切换 AI 沉浸全屏工作台": "Alternar espacio de enfoque IA"
+    "切换 AI 沉浸全屏工作台": "Alternar espacio de enfoque IA",
+    "Chrome 原生网页翻译": "Native Chrome Page Translate",
+    "免插件 · 不走代理 · 右键或地址栏一键整页翻译": "No extension · Direct host routing · Native right-click & address-bar translate",
+    "开启原生整页翻译": "Enable Native Page Translate",
+    "开启后，新启动的浏览器窗口自带原生地址栏翻译图标与右键整页翻译，不改变窗口语言指纹": "Newly launched windows get native address-bar & right-click full-page translate without altering browser language fingerprint",
+    "翻译引擎": "Translation Engine",
+    "全部请求经本机转发并本地缓存，不消耗住宅代理流量": "All requests route through local host with SQLite cache, using zero proxy traffic",
+    "智能免配（Bing 优先 · 自动兜底）": "Auto Zero-Config (Bing first · auto fallback)",
+    "微软 Bing 翻译（国内直连）": "Microsoft Bing Translate (Direct)",
+    "Google 免费翻译": "Google Translate (Free)",
+    "AI 大模型精翻（复用已配模型）": "Configured AI LLM Translate",
+    "目标翻译语言": "Target Language",
+    "右键翻译与原生弹窗默认译成的语言，不影响窗口指纹语言": "Default target language for native translate, independent of profile fingerprint locale",
+    "翻译显示方式": "Display Style",
+    "切换 Chrome 原生整页替换或双语对照展示": "Switch between Chrome-native text replacement and inline bilingual display",
+    "原生替换": "Native Replace",
+    "双语对照": "Bilingual",
+    "连通测试与本地缓存": "Connection Test & Local Cache",
+    "测试翻译": "Test Translate",
+    "清空缓存": "Clear Cache",
+    "本地已缓存 0 条译文": "0 cached translations locally"
   },
   "tpl": [
     [

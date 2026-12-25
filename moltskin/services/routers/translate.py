@@ -1,0 +1,126 @@
+"""Native Chrome Translate local gateway & settings router."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+
+from ..core import translator
+
+router = APIRouter()
+
+
+@router.get("/translate_a/l")
+def get_chrome_translate_language_list(key: str = ""):
+    """Serve Chromium's native `TranslateLanguageList` endpoint locally (zero Google calls)."""
+    if not translator.verify_translate_token(key):
+        raise HTTPException(401, detail={"code": "UNAUTHORIZED", "message": "无效的翻译访问令牌"})
+    return translator.render_chrome_language_list()
+
+
+@router.get("/api/v1/native-translate/element.js")
+def get_native_translate_element_js():
+    """Serve Chromium's native Translate Isolated-World `element.js` shim."""
+    js_body = translator.render_native_element_js()
+    return Response(
+        content=js_body,
+        media_type="application/javascript; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.post("/api/v1/native-translate/batch")
+async def translate_native_batch(request: Request):
+    """Batch-translate page text segments for Chromium's native Translate Isolated World.
+
+    Accepts both `application/json` and CORS-simple `text/plain;charset=UTF-8` JSON bodies.
+    """
+    raw_body = await request.body()
+    try:
+        payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise HTTPException(422, detail={"code": "INVALID_JSON", "message": "请求体必须是合法 JSON"}) from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(422, detail={"code": "INVALID_JSON", "message": "请求体必须为对象"})
+
+    raw_texts = payload.get("texts")
+    if not isinstance(raw_texts, list):
+        raise HTTPException(422, detail={"code": "INVALID_TEXTS", "message": "texts 必须为字符串数组"})
+    texts = [str(item or "") for item in raw_texts[:120]]
+    source_lang = str(payload.get("source_lang") or "auto").strip()
+    target_lang = str(payload.get("target_lang") or "").strip()
+    engine = str(payload.get("engine") or "").strip()
+    try:
+        result = await asyncio.to_thread(
+            translator.translate_batch,
+            texts,
+            target_lang=target_lang,
+            source_lang=source_lang,
+            engine=engine,
+        )
+        origin = request.headers.get("origin", "")
+        headers = {"Vary": "Origin"}
+        if origin:
+            headers["Access-Control-Allow-Origin"] = origin
+        return JSONResponse(content={"data": result}, headers=headers)
+    except RuntimeError as exc:
+        raise HTTPException(502, detail={"code": "TRANSLATE_FAILED", "message": str(exc)}) from exc
+
+
+@router.get("/api/v1/translate/config")
+def get_translate_settings():
+    return {"data": translator.get_translate_config()}
+
+
+@router.put("/api/v1/translate/config")
+def put_translate_settings(payload: dict[str, Any]):
+    try:
+        cfg = translator.update_translate_config(
+            enabled=bool(payload["enabled"]) if "enabled" in payload else None,
+            engine=str(payload["engine"]) if "engine" in payload and payload["engine"] is not None else None,
+            target_lang=(
+                str(payload["target_lang"])
+                if "target_lang" in payload and payload["target_lang"] is not None
+                else None
+            ),
+            display_mode=(
+                str(payload["display_mode"])
+                if "display_mode" in payload and payload["display_mode"] is not None
+                else None
+            ),
+        )
+        return {"data": cfg}
+    except ValueError as exc:
+        raise HTTPException(422, detail={"code": "INVALID_TRANSLATE_CONFIG", "message": str(exc)}) from exc
+
+
+@router.post("/api/v1/translate/test")
+def test_translate_engine(payload: dict[str, Any] | None = None):
+    body = payload or {}
+    sample = str(body.get("text") or "Welcome to Moltskin Browser. Your workspace is ready.").strip()
+    target_lang = str(body.get("target_lang") or "").strip()
+    engine = str(body.get("engine") or "").strip()
+    try:
+        res = translator.translate_batch([sample], target_lang=target_lang, source_lang="auto", engine=engine)
+        translated = res["translations"][0] if res["translations"] else sample
+        return {
+            "data": {
+                "ok": True,
+                "source": sample,
+                "translated": translated,
+                "engine": res["engine"],
+                "target_lang": res.get("target_lang") or target_lang,
+            }
+        }
+    except RuntimeError as exc:
+        raise HTTPException(502, detail={"code": "TRANSLATE_TEST_FAILED", "message": str(exc)}) from exc
+
+
+@router.post("/api/v1/translate/clear-cache")
+def clear_translate_cache():
+    removed = translator.clear_cache()
+    return {"data": {"cleared": removed, "cache_entries": translator.get_cache_count()}}

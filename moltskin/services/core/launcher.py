@@ -17,7 +17,7 @@ from typing import Any
 
 from moltskin._platforms import current as host_platform
 
-from . import bookmarks_warmup, cdp, chromium, config, cookies as cookie_store, db, extensions, geoip, observation, profile_defaults, proxy_settings, social_accounts
+from . import bookmarks_warmup, cdp, chromium, config, cookies as cookie_store, db, extensions, geoip, observation, profile_defaults, proxy_settings, social_accounts, translator
 from .proxy_bridge import ProxyBridge, ProxyBridgeError
 from .proxy_settings import chromium_proxy_server
 from .secret_store import decrypt
@@ -968,7 +968,20 @@ def _launch_impl(
         if deferred_startup_urls and profile["startup_page"] == "custom":
             deferred_startup_urls = config.validate_startup_urls(deferred_startup_urls)
         front_pid = capture_frontmost_pid() if (background and not headless) else 0
-        process_env = chromium.launch_environment(effective_timezone)
+        try:
+            tr_cfg = translator.get_translate_config()
+            native_tr_on = bool(tr_cfg.get("enabled", True))
+            native_tr_lang = str(tr_cfg.get("target_lang") or "zh-CN")
+            native_tr_token = translator.get_translate_token() if native_tr_on else ""
+            native_tr_url = translator.native_translate_script_url() if native_tr_on else ""
+            native_tr_origin = translator.native_translate_security_origin() if native_tr_on else ""
+        except Exception:  # noqa: BLE001 - never block browser launch if translate config fails
+            native_tr_on = False
+            native_tr_lang = "zh-CN"
+            native_tr_token = ""
+            native_tr_url = ""
+            native_tr_origin = ""
+        process_env = chromium.launch_environment(effective_timezone, google_api_key=native_tr_token)
         store_gate_active = (
             not headless
             and not restored_hib_urls
@@ -1042,6 +1055,10 @@ def _launch_impl(
             widevine_cdm_path=str(launch_settings["widevine_cdm_path"] or ""),
             quit_on_last_window_close=bool(launch_settings["quit_on_last_window_close"]),
             show_bookmark_bar=bool(profile_defaults.get_profile_defaults().get("show_bookmark_bar", True)),
+            native_translate_enabled=native_tr_on,
+            native_translate_target_lang=native_tr_lang,
+            native_translate_script_url=native_tr_url,
+            native_translate_security_origin=native_tr_origin,
         )
     except BlockingIOError as exc:
         _close_bridge(session_id)

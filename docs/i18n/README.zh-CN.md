@@ -141,7 +141,7 @@ macOS 同宿主画像在 Chromium `159.0.8154.59` 下的公开检测站实测（
 
 ### 本地优先多窗口实时控制台
 
-本地优先的 FastAPI 守护服务（`127.0.0.1` · `22 个模块化 APIRouter`），搭配 SQLite WAL 存储、Fail-Closed 系统 Keychain/DPAPI 密钥保护、进程内 `ProxyBridge` 与内嵌二进制 WebSocket 实时视口，详见[架构说明](../ARCHITECTURE.md)与[安全说明](../../SECURITY.md)：
+本地优先的 FastAPI 守护服务（`127.0.0.1` · `23 个模块化 APIRouter`），搭配 SQLite WAL 存储、Fail-Closed 系统 Keychain/DPAPI 密钥保护、进程内 `ProxyBridge` 与内嵌二进制 WebSocket 实时视口，详见[架构说明](../ARCHITECTURE.md)与[安全说明](../../SECURITY.md)：
 
 <p align="center">
   <img src="../screenshots/live-multi-window-demo.gif" width="100%" alt="多窗口并发控制与内嵌实时视口演示">
@@ -213,7 +213,7 @@ command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 | **Agent 操控对比（vs `ego-lite`）** | 25 轮表单链路测速（`119–152 ms` / 异步 `284–328 ms`）与 10 题对抗式跨域盲测 | [docs/AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md](../AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md) |
 | **公开指纹检测站报告** | BrowserScan（`100%`）、CreepJS（`0% headless / 0% stealth`）及可复现测试日志 | [docs/fingerprint-verification-report.md](../fingerprint-verification-report.md) |
 | **Chromium `159` 内核补丁** | 10 组正交 C++ 补丁（`0001`–`0010`）、`39/39` 项能力覆盖、编译脚本与上游跟进 SLA | [chromium/README.md](chromium-README.zh-CN.md) · [指纹覆盖](fingerprint-coverage.zh-CN.md) · [SLA](../../chromium/UPSTREAM_SLA.md) |
-| **架构、插件、API 与安全** | 三层架构解耦（`22 个模块化业务域 FastAPI APIRouter`）、Open-Core 插件加载、REST API 与安全边界 | [docs/ARCHITECTURE.md](../ARCHITECTURE.md) · [API](../API.md) · [CLI](cli-reference.zh-CN.md) · [SECURITY.md](../../SECURITY.md) |
+| **架构、插件、API 与安全** | 三层架构解耦（`23 个模块化业务域 FastAPI APIRouter`）、Open-Core 插件加载、REST API 与安全边界 | [docs/ARCHITECTURE.md](../ARCHITECTURE.md) · [API](../API.md) · [CLI](cli-reference.zh-CN.md) · [SECURITY.md](../../SECURITY.md) |
 
 ---
 

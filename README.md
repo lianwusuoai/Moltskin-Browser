@@ -141,7 +141,7 @@ Two simultaneous macOS profiles (`local_fonts=restricted`) both hit **`100%` Aut
 
 ### Multi-Window Live Control Plane
 
-Local-first FastAPI daemon on `127.0.0.1` (`22 Modular APIRouters`) with SQLite WAL storage, fail-closed OS Keychain/DPAPI secrets, in-process `ProxyBridge`, and embedded binary WebSocket viewports — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) & [SECURITY.md](SECURITY.md):
+Local-first FastAPI daemon on `127.0.0.1` (`23 Modular APIRouters`) with SQLite WAL storage, fail-closed OS Keychain/DPAPI secrets, in-process `ProxyBridge`, and embedded binary WebSocket viewports — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) & [SECURITY.md](SECURITY.md):
 
 <p align="center">
   <img src="docs/screenshots/live-multi-window-demo.gif" width="100%" alt="Multi-window control and live embedded viewport demo">
@@ -213,7 +213,7 @@ Verify your local install in ~60s with zero extra dependencies (`python3 scripts
 | **Agent Control vs. `ego-lite`** | 25-round form speed (`119–152 ms` / `284–328 ms` async) & 10-task adversarial cross-origin CLI benchmark | [docs/AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md](docs/AGENT_CONTROL_BENCHMARK_VS_EGOLITE.md) |
 | **Detector Verification Report** | BrowserScan (`100%`), CreepJS (`0% headless / 0% stealth`) & reproducible verification logs | [docs/fingerprint-verification-report.md](docs/fingerprint-verification-report.md) |
 | **Chromium `159` C++ Kernel** | 10 orthogonal C++ patches (`0001`–`0010`), `39/39` capability coverage, build scripts & upstream rebase SLA | [chromium/README.md](chromium/README.md) · [Coverage](chromium/fingerprint-coverage.md) · [SLA](chromium/UPSTREAM_SLA.md) |
-| **Architecture, API & Security** | 3-layer core/agent/plugin architecture (`22 modular FastAPI domain APIRouters`), Open-Core extensions, REST API & security model | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [API](docs/API.md) · [CLI](docs/cli-reference.md) · [SECURITY.md](SECURITY.md) |
+| **Architecture, API & Security** | 3-layer core/agent/plugin architecture (`23 modular FastAPI domain APIRouters`), Open-Core extensions, REST API & security model | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [API](docs/API.md) · [CLI](docs/cli-reference.md) · [SECURITY.md](SECURITY.md) |
 
 ---
 

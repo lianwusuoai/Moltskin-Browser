@@ -11,6 +11,7 @@ import os
 import re
 import stat
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from moltskin._platforms import current as host_platform
 
@@ -100,6 +101,65 @@ def ensure_bookmark_bar_preference(
         return False
 
 
+def ensure_native_translate_preferences(
+    profile_dir: Path,
+    *,
+    enabled: bool = True,
+    target_lang: str = "zh-CN",
+) -> bool:
+    """Configure Chromium's internal Translate target preference without touching fingerprint locales.
+
+    Only updates `translate.enabled`, `translate_recent_target`, and initial
+    `translate_blocked_languages`; NEVER alters `intl.accept_languages`,
+    `navigator.language`, or HTTP `Accept-Language`.
+    """
+    try:
+        default_dir = profile_dir / "Default"
+        default_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        prefs_path = default_dir / "Preferences"
+        prefs: dict[str, object] = {}
+        if prefs_path.is_file():
+            try:
+                loaded = json.loads(prefs_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    prefs = loaded
+            except (OSError, ValueError):
+                return False
+
+        changed = False
+        tr_section = prefs.get("translate")
+        if not isinstance(tr_section, dict):
+            tr_section = {}
+            prefs["translate"] = tr_section
+        if tr_section.get("enabled") is not bool(enabled):
+            tr_section["enabled"] = bool(enabled)
+            changed = True
+
+        clean_target = str(target_lang or "zh-CN").strip() or "zh-CN"
+        if enabled:
+            if prefs.get("translate_recent_target") != clean_target:
+                prefs["translate_recent_target"] = clean_target
+                changed = True
+            # Seed blocked list with only the user's native target language when absent,
+            # so foreign-locale fingerprint windows (e.g. en-US) can offer translate to zh-CN
+            # without polluting Accept-Language / navigator.languages.
+            if "translate_blocked_languages" not in prefs:
+                blocked = [clean_target]
+                if clean_target.lower().startswith("zh-"):
+                    blocked.append("zh")
+                prefs["translate_blocked_languages"] = blocked
+                changed = True
+
+        if not changed:
+            return False
+        tmp_path = default_dir / f".Preferences.tr.{os.getpid()}.tmp"
+        tmp_path.write_text(json.dumps(prefs, ensure_ascii=False), encoding="utf-8")
+        tmp_path.replace(prefs_path)
+        return True
+    except OSError:
+        return False
+
+
 def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
                    chromium_version: str = "", chromium_user_agent: str = "",
                    proxy_server: str | None = None,
@@ -129,7 +189,11 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
                    widevine_cdm_mode: str = "auto",
                    widevine_cdm_path: str = "",
                    quit_on_last_window_close: bool = True,
-                   show_bookmark_bar: bool = True) -> tuple[list[str], str]:
+                   show_bookmark_bar: bool = True,
+                   native_translate_enabled: bool = False,
+                   native_translate_target_lang: str = "zh-CN",
+                   native_translate_script_url: str = "",
+                   native_translate_security_origin: str = "") -> tuple[list[str], str]:
     if not host_platform.supports_chromium:
         raise ValueError(host_platform.unsupported_chromium_message)
     if local_fonts not in ("standard", "restricted"):
@@ -206,9 +270,18 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
         raise BlockingIOError("此 Chromium 环境已被其他进程打开")
     if show_bookmark_bar and not headless:
         ensure_bookmark_bar_preference(profile_dir, enabled=True, overwrite_existing=False)
+    if native_translate_enabled and native_translate_script_url and native_translate_security_origin:
+        ensure_native_translate_preferences(
+            profile_dir,
+            enabled=True,
+            target_lang=native_translate_target_lang or "zh-CN",
+        )
     if not headless and _host_platform_family() == "macos":
         macos_bundle.ensure_browser_app_branded(binary)
     args = [str(binary), f"--user-data-dir={profile_dir.absolute()}", "--no-first-run", "--no-default-browser-check"]
+    if native_translate_enabled and native_translate_script_url and native_translate_security_origin:
+        args.append(f"--translate-script-url={native_translate_script_url}")
+        args.append(f"--translate-security-origin={native_translate_security_origin}")
     if not headless:
         # Keep ui::Compositor and renderer frame production active at 60fps even when the external
         # browser window is 100% behind Moltskin on macOS/Windows (prevents occluded capture hangs).
@@ -241,6 +314,10 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
             p.strip() for p in str(port_scan_allowlist or "").replace("，", ",").split(",")
             if p.strip().isdigit() and 1 <= int(p.strip()) <= 65535
         ]
+        if native_translate_enabled and native_translate_security_origin:
+            tr_port = urlsplit(native_translate_security_origin).port
+            if tr_port and 1 <= int(tr_port) <= 65535 and str(tr_port) not in allow_ports:
+                allow_ports.append(str(tr_port))
         if allow_ports:
             args.append(f"--{PORT_SCAN_PROTECTION_CAPABILITY}={','.join(allow_ports)}")
         else:
@@ -787,13 +864,18 @@ def check_profile_version(profile_dir: Path, version: str, last_launched: str | 
                              "测试旧内核时请新建环境。")
 
 
-def launch_environment(browser_timezone: str) -> dict[str, str] | None:
-    if not browser_timezone:
-        return None
-    if not config.valid_browser_timezone(browser_timezone):
-        raise ValueError("未知的浏览器时区")
-    # Each window owns a Chromium process tree. The manager and other windows retain their TZ.
-    return host_platform.launch_environment(browser_timezone)
+def launch_environment(browser_timezone: str, *, google_api_key: str = "") -> dict[str, str] | None:
+    env: dict[str, str] | None = None
+    if browser_timezone:
+        if not config.valid_browser_timezone(browser_timezone):
+            raise ValueError("未知的浏览器时区")
+        # Each window owns a Chromium process tree. The manager and other windows retain their TZ.
+        env = host_platform.launch_environment(browser_timezone)
+    clean_key = str(google_api_key or "").strip()
+    if clean_key:
+        env = dict(os.environ) if env is None else dict(env)
+        env["GOOGLE_API_KEY"] = clean_key
+    return env
 
 
 def owns_lock(profile_dir: Path, pid: int) -> bool:

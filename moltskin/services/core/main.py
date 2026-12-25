@@ -242,9 +242,16 @@ async def auth_middleware(request: Request, call_next):
         wh_key = request.query_params.get("key", "") or request.headers.get("x-webhook-key", "")
         is_sms_webhook = sms_otp.verify_webhook_secret_value(wh_key)
 
+    is_native_translate = False
+    if path in ("/api/v1/native-translate/element.js", "/api/v1/native-translate/batch"):
+        from . import translator
+
+        tr_key = request.headers.get("x-moltskin-translate-key", "") or request.query_params.get("tk", "")
+        is_native_translate = translator.verify_translate_token(tr_key)
+
     has_query_auth = verify_token_constant_time(query_tok, expected_tok)
     auth_ctx, auth_err = resolve_bearer_token(auth)
-    has_valid_auth = (auth_ctx is not None) or has_query_auth or is_sms_webhook
+    has_valid_auth = (auth_ctx is not None) or has_query_auth or is_sms_webhook or is_native_translate
 
     # 1. Anti-DNS-Rebinding Host header validation
     host_header = request.headers.get("host", "")
@@ -256,7 +263,7 @@ async def auth_middleware(request: Request, call_next):
 
     # 2. Cross-origin protection for browser-initiated requests
     origin_header = request.headers.get("origin", "")
-    if origin_header and not is_allowed_origin(origin_header):
+    if origin_header and not is_native_translate and not is_allowed_origin(origin_header):
         return JSONResponse(
             status_code=403,
             content={"error": {"code": "ORIGIN_NOT_ALLOWED", "message": "禁止跨站 Origin 访问本地服务"}},

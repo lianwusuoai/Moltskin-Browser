@@ -264,10 +264,115 @@ async function loadSettings() {
     loadKernels();
     loadAgentSkills();
     loadBitbrowserCompatStatus();
+    loadNativeTranslateSettings();
   } catch (err) {
     toast(err.message, true);
   }
 }
+
+function syncNativeTranslateUi(cfg) {
+  if (!cfg) return;
+  const enabled = cfg.enabled !== false;
+  document.querySelectorAll("#sNativeTrEnabledSeg [data-native-tr-enabled]").forEach((btn) => {
+    const active = (btn.dataset.nativeTrEnabled === "true") === enabled;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-checked", String(active));
+  });
+  if ($("sNativeTrEngine") && cfg.engine) $("sNativeTrEngine").value = cfg.engine;
+  if ($("sNativeTrTarget") && cfg.target_lang) $("sNativeTrTarget").value = cfg.target_lang;
+  const mode = cfg.display_mode || "replace";
+  document.querySelectorAll("#sNativeTrModeSeg [data-native-tr-mode]").forEach((btn) => {
+    const active = btn.dataset.nativeTrMode === mode;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-checked", String(active));
+  });
+  if ($("sNativeTrCacheDesc")) {
+    $("sNativeTrCacheDesc").textContent = `本地已缓存 ${Number(cfg.cache_entries || 0)} 条译文（相同文本直接秒出）`;
+  }
+}
+
+async function loadNativeTranslateSettings() {
+  try {
+    const cfg = await api("/translate/config");
+    syncNativeTranslateUi(cfg);
+  } catch (_) {}
+}
+
+async function saveNativeTranslatePatch(patch, okMsg) {
+  try {
+    const cfg = await api("/translate/config", { method: "PUT", body: JSON.stringify(patch) });
+    syncNativeTranslateUi(cfg);
+    if (okMsg) toast(okMsg);
+  } catch (err) {
+    toast(err.message || "翻译设置保存失败", true);
+  }
+}
+
+$("sNativeTrEnabledSeg")?.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-native-tr-enabled]");
+  if (!btn) return;
+  const enabled = btn.dataset.nativeTrEnabled === "true";
+  saveNativeTranslatePatch(
+    { enabled },
+    enabled ? "已开启 Chrome 原生整页翻译（新启动窗口生效）" : "已关闭 Chrome 原生整页翻译"
+  );
+});
+
+$("sNativeTrEngine")?.addEventListener("change", (e) => {
+  saveNativeTranslatePatch({ engine: e.target.value }, "翻译引擎已更新");
+});
+
+$("sNativeTrTarget")?.addEventListener("change", (e) => {
+  saveNativeTranslatePatch({ target_lang: e.target.value }, "默认目标翻译语言已更新");
+});
+
+$("sNativeTrModeSeg")?.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-native-tr-mode]");
+  if (!btn) return;
+  const display_mode = btn.dataset.nativeTrMode;
+  saveNativeTranslatePatch(
+    { display_mode },
+    display_mode === "bilingual" ? "已切换为双语对照模式（刷新或重译生效）" : "已切换为 Chrome 原生替换模式"
+  );
+});
+
+$("sNativeTrTestBtn")?.addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "测试中…";
+  try {
+    const res = await api("/translate/test", {
+      method: "POST",
+      body: JSON.stringify({
+        engine: $("sNativeTrEngine")?.value || "auto",
+        target_lang: $("sNativeTrTarget")?.value || "zh-CN",
+      }),
+    });
+    if ($("sNativeTrCacheDesc")) {
+      $("sNativeTrCacheDesc").textContent = `✓ [${res.engine}] ${res.translated}`;
+    }
+    toast(`翻译连通正常（${res.engine}）：${res.translated}`);
+  } catch (err) {
+    if ($("sNativeTrCacheDesc")) $("sNativeTrCacheDesc").textContent = `✕ ${err.message}`;
+    toast(err.message || "翻译测试失败", true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
+});
+
+$("sNativeTrClearBtn")?.addEventListener("click", async () => {
+  try {
+    const res = await api("/translate/clear-cache", { method: "POST" });
+    if ($("sNativeTrCacheDesc")) {
+      $("sNativeTrCacheDesc").textContent = `本地已缓存 ${Number(res.cache_entries || 0)} 条译文`;
+    }
+    toast(`已清空 ${Number(res.cleared || 0)} 条翻译缓存`);
+  } catch (err) {
+    toast(err.message || "清空缓存失败", true);
+  }
+});
 
 let kernelsPollTimer = null;
 

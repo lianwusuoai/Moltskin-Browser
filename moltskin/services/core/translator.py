@@ -1,0 +1,1178 @@
+"""Native Chrome Translate local gateway, multi-engine backend, and SQLite cache.
+
+Powers Chromium's built-in full-page Translate UI (address-bar icon, right-click
+"Translate to ...", auto-offer bubble, lossless "Show original") without Google
+API dependency, without loading any browser extension, and without routing
+translation traffic through profile residential proxies.
+"""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import hmac
+import json
+import re
+import threading
+import time
+from typing import Any
+from urllib.parse import urlsplit
+
+import httpx
+
+from . import config, db, security
+
+SETTING_ENABLED = "native_translate_enabled"
+SETTING_ENGINE = "native_translate_engine"
+SETTING_TARGET_LANG = "native_translate_target_lang"
+SETTING_DISPLAY_MODE = "native_translate_display_mode"
+
+VALID_ENGINES = frozenset({"auto", "bing", "google", "llm"})
+VALID_DISPLAY_MODES = frozenset({"replace", "bilingual"})
+
+SUPPORTED_TARGET_LANGS: tuple[tuple[str, str], ...] = (
+    ("zh-CN", "简体中文"),
+    ("zh-TW", "繁體中文"),
+    ("en", "English"),
+    ("ja", "日本語"),
+    ("ko", "한국어"),
+    ("es", "Español"),
+    ("fr", "Français"),
+    ("de", "Deutsch"),
+    ("ru", "Русский"),
+    ("pt", "Português"),
+    ("vi", "Tiếng Việt"),
+    ("th", "ไทย"),
+    ("id", "Bahasa Indonesia"),
+    ("ar", "العربية"),
+)
+_SUPPORTED_LANG_CODES = frozenset(code for code, _ in SUPPORTED_TARGET_LANGS)
+
+_BING_LANG_MAP: dict[str, str] = {
+    "auto": "auto-detect",
+    "und": "auto-detect",
+    "zh": "zh-Hans",
+    "zh-cn": "zh-Hans",
+    "zh-sg": "zh-Hans",
+    "zh-hans": "zh-Hans",
+    "zh-tw": "zh-Hant",
+    "zh-hk": "zh-Hant",
+    "zh-mo": "zh-Hant",
+    "zh-hant": "zh-Hant",
+    "iw": "he",
+    "no": "nb",
+    "pt-pt": "pt-pt",
+    "pt-br": "pt",
+}
+
+_GOOGLE_LANG_MAP: dict[str, str] = {
+    "auto": "auto",
+    "und": "auto",
+    "zh-hans": "zh-CN",
+    "zh-hant": "zh-TW",
+    "zh-cn": "zh-CN",
+    "zh-tw": "zh-TW",
+}
+
+_SKIP_TEXT_RE = re.compile(
+    r"^\s*(?:[\d\s.,:;!?/%+\-—–•·$€£¥₹@#&*()\[\]{}<>|\\/~^`'\"=]+|https?://\S+|www\.\S+)\s*$"
+)
+
+_BROWSER_UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+_CACHE_LOCK = threading.Lock()
+_CACHE_READY_DB = ""
+_CACHE_MAX_ROWS = 45_000
+_CACHE_PRUNE_BATCH = 5_000
+
+_BING_LOCK = threading.Lock()
+_BING_SESSION: dict[str, Any] = {}
+
+
+# ---------------------------------------------------------------------------
+# Least-privilege Translate Token (strictly scoped to /api/v1/native-translate/*)
+# ---------------------------------------------------------------------------
+
+
+def get_translate_token() -> str:
+    """Derive a dedicated translate-only token from the local API token.
+
+    Never exposes the master API token to Chromium environment variables or
+    command-line arguments.
+    """
+    master = security.get_token().encode("utf-8")
+    digest = hmac.new(master, b"moltskin:native-translate:v1", hashlib.sha256).hexdigest()
+    return f"mtr_{digest[:36]}"
+
+
+def verify_translate_token(candidate: str | None) -> bool:
+    raw = str(candidate or "").strip()
+    if not raw:
+        return False
+    return security.verify_token_constant_time(raw, get_translate_token())
+
+
+# ---------------------------------------------------------------------------
+# Persistent Settings & SQLite Cache
+# ---------------------------------------------------------------------------
+
+
+def normalize_target_lang(raw: str | None) -> str:
+    val = str(raw or "").strip()
+    if not val:
+        return "zh-CN"
+    low = val.lower()
+    if low in ("zh", "zh-cn", "zh_cn", "zh-hans"):
+        return "zh-CN"
+    if low in ("zh-tw", "zh_tw", "zh-hk", "zh-hant"):
+        return "zh-TW"
+    for code in _SUPPORTED_LANG_CODES:
+        if code.lower() == low:
+            return code
+    base = low.split("-", 1)[0]
+    for code in _SUPPORTED_LANG_CODES:
+        if code.lower() == base:
+            return code
+    return val[:16]
+
+
+def get_translate_config() -> dict[str, Any]:
+    enabled = bool(db.get_setting(SETTING_ENABLED, True))
+    engine = str(db.get_setting(SETTING_ENGINE, "auto") or "auto").strip().lower()
+    if engine not in VALID_ENGINES:
+        engine = "auto"
+    target_lang = normalize_target_lang(str(db.get_setting(SETTING_TARGET_LANG, "zh-CN") or "zh-CN"))
+    display_mode = str(db.get_setting(SETTING_DISPLAY_MODE, "replace") or "replace").strip().lower()
+    if display_mode not in VALID_DISPLAY_MODES:
+        display_mode = "replace"
+    return {
+        "enabled": enabled,
+        "engine": engine,
+        "target_lang": target_lang,
+        "display_mode": display_mode,
+        "cache_entries": get_cache_count(),
+        "supported_languages": [{"code": c, "label": lbl} for c, lbl in SUPPORTED_TARGET_LANGS],
+    }
+
+
+def update_translate_config(
+    *,
+    enabled: bool | None = None,
+    engine: str | None = None,
+    target_lang: str | None = None,
+    display_mode: str | None = None,
+) -> dict[str, Any]:
+    if enabled is not None:
+        db.set_setting(SETTING_ENABLED, bool(enabled))
+    if engine is not None:
+        eng = str(engine).strip().lower()
+        if eng not in VALID_ENGINES:
+            raise ValueError(f"不支持的翻译引擎：{engine}")
+        db.set_setting(SETTING_ENGINE, eng)
+    if target_lang is not None:
+        norm = normalize_target_lang(target_lang)
+        if not norm:
+            raise ValueError("目标语言不能为空")
+        db.set_setting(SETTING_TARGET_LANG, norm)
+    if display_mode is not None:
+        dm = str(display_mode).strip().lower()
+        if dm not in VALID_DISPLAY_MODES:
+            raise ValueError(f"不支持的显示模式：{display_mode}")
+        db.set_setting(SETTING_DISPLAY_MODE, dm)
+    return get_translate_config()
+
+
+def _ensure_cache_table() -> None:
+    global _CACHE_READY_DB
+    cur_db = str(config.DB_PATH)
+    if _CACHE_READY_DB == cur_db:
+        return
+    with _CACHE_LOCK:
+        if _CACHE_READY_DB == cur_db:
+            return
+        with db.session() as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS translation_cache (
+                    cache_key   TEXT PRIMARY KEY,
+                    engine      TEXT NOT NULL DEFAULT '',
+                    src_lang    TEXT NOT NULL DEFAULT 'auto',
+                    dst_lang    TEXT NOT NULL DEFAULT 'zh-CN',
+                    translated  TEXT NOT NULL,
+                    created_at  INTEGER NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_translation_cache_ts ON translation_cache(created_at)"
+            )
+        _CACHE_READY_DB = cur_db
+
+
+def _cache_key(engine_scope: str, dst_lang: str, text: str) -> str:
+    raw = f"{engine_scope}|{dst_lang.lower()}|{text}".encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def get_cache_count() -> int:
+    try:
+        _ensure_cache_table()
+        with db.session() as conn:
+            row = conn.execute("SELECT COUNT(*) AS cnt FROM translation_cache").fetchone()
+            return int(row["cnt"] if row else 0)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def clear_cache() -> int:
+    _ensure_cache_table()
+    with db.session() as conn:
+        row = conn.execute("SELECT COUNT(*) AS cnt FROM translation_cache").fetchone()
+        deleted = int(row["cnt"] if row else 0)
+        conn.execute("DELETE FROM translation_cache")
+    return deleted
+
+
+def _cache_get_many(keys: list[str]) -> dict[str, str]:
+    if not keys:
+        return {}
+    _ensure_cache_table()
+    out: dict[str, str] = {}
+    with db.session() as conn:
+        for i in range(0, len(keys), 200):
+            batch = keys[i : i + 200]
+            placeholders = ",".join("?" for _ in batch)
+            rows = conn.execute(
+                f"SELECT cache_key, translated FROM translation_cache WHERE cache_key IN ({placeholders})",
+                batch,
+            ).fetchall()
+            for r in rows:
+                out[str(r["cache_key"])] = str(r["translated"])
+    return out
+
+
+def _cache_put_many(
+    entries: list[tuple[str, str, str, str, str]],
+) -> None:
+    if not entries:
+        return
+    _ensure_cache_table()
+    now_ts = int(time.time())
+    with db.session() as conn:
+        conn.executemany(
+            """
+            INSERT INTO translation_cache(cache_key, engine, src_lang, dst_lang, translated, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(cache_key) DO UPDATE SET
+                translated=excluded.translated,
+                engine=excluded.engine,
+                created_at=excluded.created_at
+            """,
+            [(k, eng, sl, dl, tr, now_ts) for k, eng, sl, dl, tr in entries],
+        )
+        cnt_row = conn.execute("SELECT COUNT(*) AS cnt FROM translation_cache").fetchone()
+        if cnt_row and int(cnt_row["cnt"]) > _CACHE_MAX_ROWS:
+            conn.execute(
+                """
+                DELETE FROM translation_cache WHERE cache_key IN (
+                    SELECT cache_key FROM translation_cache ORDER BY created_at ASC LIMIT ?
+                )
+                """,
+                (_CACHE_PRUNE_BATCH,),
+            )
+
+
+# ---------------------------------------------------------------------------
+# Upstream Translation Engines (Bing Direct -> Google -> MyMemory -> LLM)
+# ---------------------------------------------------------------------------
+
+
+def _bing_lang(code: str) -> str:
+    raw = str(code or "").strip()
+    if not raw:
+        return "auto-detect"
+    low = raw.lower()
+    if low in _BING_LANG_MAP:
+        return _BING_LANG_MAP[low]
+    return raw
+
+
+def _google_lang(code: str) -> str:
+    raw = str(code or "").strip()
+    if not raw:
+        return "auto"
+    low = raw.lower()
+    if low in _GOOGLE_LANG_MAP:
+        return _GOOGLE_LANG_MAP[low]
+    return raw
+
+
+def _get_bing_session(force_refresh: bool = False) -> dict[str, Any]:
+    now = time.monotonic()
+    with _BING_LOCK:
+        if not force_refresh and _BING_SESSION.get("expires_at", 0) > now:
+            return dict(_BING_SESSION)
+
+    # Try CN Bing direct first (works fast in Mainland China without VPN), then global Bing via system env proxy.
+    candidates: list[tuple[str, bool]] = [
+        ("https://cn.bing.com/translator", False),
+        ("https://www.bing.com/translator", True),
+    ]
+    last_err: Exception | None = None
+    for url, trust_env in candidates:
+        try:
+            with httpx.Client(
+                timeout=6.0,
+                follow_redirects=True,
+                headers={"User-Agent": _BROWSER_UA, "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"},
+                trust_env=trust_env,
+            ) as cli:
+                resp = cli.get(url)
+                if resp.status_code != 200 or not resp.text:
+                    continue
+                m_ig = re.search(r'IG:"([^"]+)"', resp.text)
+                m_params = re.search(r'params_AbusePreventionHelper\s*=\s*\[(\d+),"([^"]+)"', resp.text)
+                if not m_ig or not m_params:
+                    continue
+                m_iid = re.search(r'data-iid="([^"]+)"', resp.text)
+                final_parts = urlsplit(str(resp.url))
+                base = f"{final_parts.scheme}://{final_parts.netloc}"
+                sess = {
+                    "base": base,
+                    "ig": m_ig.group(1),
+                    "iid": (m_iid.group(1) if m_iid else "translator.5028"),
+                    "key": m_params.group(1),
+                    "token": m_params.group(2),
+                    "cookies": dict(resp.cookies),
+                    "trust_env": trust_env,
+                    "seq": 1,
+                    "expires_at": time.monotonic() + 540.0,
+                }
+                with _BING_LOCK:
+                    _BING_SESSION.clear()
+                    _BING_SESSION.update(sess)
+                return sess
+        except Exception as exc:  # noqa: BLE001
+            last_err = exc
+    raise RuntimeError(f"Bing 翻译会话初始化失败：{last_err or '无法获取令牌'}")
+
+
+def _bing_post_chunk(
+    sess: dict[str, Any],
+    text: str,
+    src_lang: str,
+    dst_lang: str,
+    *,
+    client: httpx.Client | None = None,
+) -> tuple[str, str]:
+    with _BING_LOCK:
+        seq = int(_BING_SESSION.get("seq", 1))
+        _BING_SESSION["seq"] = seq + 1
+
+    def _do(cli: httpx.Client) -> tuple[str, str]:
+        resp = cli.post(
+            f"{sess['base']}/ttranslatev3",
+            params={"isVertical": "1", "IG": sess["ig"], "IID": f"{sess['iid']}.{seq}"},
+            data={
+                "fromLang": "auto-detect",
+                "text": text,
+                "to": _bing_lang(dst_lang),
+                "token": sess["token"],
+                "key": sess["key"],
+            },
+        )
+        if resp.status_code != 200 or not resp.text.strip():
+            raise RuntimeError(f"Bing HTTP {resp.status_code}")
+        data = resp.json()
+        if isinstance(data, dict) and data.get("statusCode"):
+            raise RuntimeError(f"Bing status {data.get('statusCode')}")
+        if not isinstance(data, list) or not data:
+            raise RuntimeError("Bing 返回格式异常")
+        first = data[0]
+        translations = first.get("translations") or []
+        if not translations:
+            raise RuntimeError("Bing 未返回译文")
+        detected = str((first.get("detectedLanguage") or {}).get("language") or "")
+        return str(translations[0].get("text") or ""), detected
+
+    if client is not None:
+        return _do(client)
+    with httpx.Client(
+        timeout=8.0,
+        follow_redirects=True,
+        headers={
+            "User-Agent": _BROWSER_UA,
+            "Referer": f"{sess['base']}/translator",
+            "Origin": sess["base"],
+        },
+        cookies=sess.get("cookies") or {},
+        trust_env=bool(sess.get("trust_env", False)),
+    ) as cli:
+        return _do(cli)
+
+
+def _translate_bing(texts: list[str], target_lang: str, source_lang: str = "auto") -> tuple[list[str], str]:
+    sess = _get_bing_session(force_refresh=False)
+    chunks: list[list[tuple[int, str]]] = []
+    cur: list[tuple[int, str]] = []
+    cur_len = 0
+    for idx, raw in enumerate(texts):
+        clean = re.sub(r"\r?\n+", " ", raw).strip()
+        if len(clean) > 900:
+            clean = clean[:900]
+        if cur and (cur_len + len(clean) + 2 > 850 or len(cur) >= 18):
+            chunks.append(cur)
+            cur = []
+            cur_len = 0
+        cur.append((idx, clean))
+        cur_len += len(clean) + 2
+    if cur:
+        chunks.append(cur)
+
+    results = list(texts)
+    detected_lang = ""
+
+    def _new_client(s: dict[str, Any]) -> httpx.Client:
+        return httpx.Client(
+            timeout=8.0,
+            follow_redirects=True,
+            headers={
+                "User-Agent": _BROWSER_UA,
+                "Referer": f"{s['base']}/translator",
+                "Origin": s["base"],
+            },
+            cookies=s.get("cookies") or {},
+            trust_env=bool(s.get("trust_env", False)),
+        )
+
+    def _run_chunk(chunk: list[tuple[int, str]]) -> tuple[list[tuple[int, str]], str]:
+        nonlocal sess
+        joined = "\n\n".join(item[1] for item in chunk)
+        with _new_client(sess) as cli:
+            try:
+                out_txt, det = _bing_post_chunk(sess, joined, source_lang, target_lang, client=cli)
+            except Exception:  # noqa: BLE001
+                sess = _get_bing_session(force_refresh=True)
+                with _new_client(sess) as cli2:
+                    out_txt, det = _bing_post_chunk(sess, joined, source_lang, target_lang, client=cli2)
+            parts = [p.strip() for p in re.split(r"\n{2,}", out_txt.strip())]
+            if len(parts) == len(chunk):
+                return [(chunk[i][0], parts[i]) for i in range(len(chunk))], det
+            # Concurrent fallback when Bing merges/splits paragraph breaks
+            def _one(pair: tuple[int, str]) -> tuple[int, str, str]:
+                st, sdet = _bing_post_chunk(sess, pair[1], source_lang, target_lang)
+                return pair[0], st.strip(), sdet
+
+            single_out: list[tuple[int, str]] = []
+            with ThreadPoolExecutor(max_workers=min(4, len(chunk))) as sub_pool:
+                for c_idx, st, sdet in sub_pool.map(_one, chunk):
+                    if not det and sdet:
+                        det = sdet
+                    single_out.append((c_idx, st))
+            return single_out, det
+
+    if len(chunks) == 1:
+        mapped, det = _run_chunk(chunks[0])
+        for i, val in mapped:
+            results[i] = val
+        detected_lang = det
+    else:
+        with ThreadPoolExecutor(max_workers=min(3, len(chunks))) as pool:
+            for mapped, det in pool.map(_run_chunk, chunks):
+                if not detected_lang and det:
+                    detected_lang = det
+                for i, val in mapped:
+                    results[i] = val
+
+    return results, detected_lang
+
+
+def _translate_google(texts: list[str], target_lang: str, source_lang: str = "auto") -> tuple[list[str], str]:
+    sl = _google_lang(source_lang)
+    tl = _google_lang(target_lang)
+    chunks: list[list[tuple[int, str]]] = []
+    cur: list[tuple[int, str]] = []
+    cur_len = 0
+    for idx, raw in enumerate(texts):
+        clean = re.sub(r"\r?\n+", " ", raw).strip()
+        if cur and (cur_len + len(clean) + 2 > 1400 or len(cur) >= 20):
+            chunks.append(cur)
+            cur = []
+            cur_len = 0
+        cur.append((idx, clean))
+        cur_len += len(clean) + 2
+    if cur:
+        chunks.append(cur)
+
+    results = list(texts)
+    detected_lang = ""
+    with httpx.Client(
+        timeout=7.0,
+        follow_redirects=True,
+        headers={"User-Agent": _BROWSER_UA},
+        trust_env=True,
+    ) as cli:
+        for chunk in chunks:
+            joined = "\n\n".join(item[1] for item in chunk)
+            resp = cli.get(
+                "https://translate.googleapis.com/translate_a/single",
+                params={"client": "gtx", "sl": sl, "tl": tl, "dt": "t", "q": joined},
+            )
+            if resp.status_code != 200:
+                raise RuntimeError(f"Google HTTP {resp.status_code}")
+            payload = resp.json()
+            segs = payload[0] if isinstance(payload, list) and payload else []
+            if not detected_lang and isinstance(payload, list) and len(payload) > 2 and isinstance(payload[2], str):
+                detected_lang = payload[2]
+            merged = "".join(str(seg[0] or "") for seg in segs if isinstance(seg, list) and seg)
+            parts = [p.strip() for p in re.split(r"\n{2,}", merged.strip())]
+            if len(parts) == len(chunk):
+                for i, (orig_idx, _) in enumerate(chunk):
+                    results[orig_idx] = parts[i]
+            else:
+                for orig_idx, single_txt in chunk:
+                    r2 = cli.get(
+                        "https://translate.googleapis.com/translate_a/single",
+                        params={"client": "gtx", "sl": sl, "tl": tl, "dt": "t", "q": single_txt},
+                    )
+                    if r2.status_code != 200:
+                        raise RuntimeError(f"Google HTTP {r2.status_code}")
+                    p2 = r2.json()
+                    s2 = p2[0] if isinstance(p2, list) and p2 else []
+                    results[orig_idx] = "".join(
+                        str(seg[0] or "") for seg in s2 if isinstance(seg, list) and seg
+                    ).strip()
+    return results, detected_lang
+
+
+def _translate_mymemory(texts: list[str], target_lang: str, source_lang: str = "auto") -> tuple[list[str], str]:
+    sl = "en" if source_lang in ("", "auto", "und") else source_lang
+    tl = normalize_target_lang(target_lang)
+    if sl.lower() == tl.lower():
+        return list(texts), sl
+    results = list(texts)
+    with httpx.Client(timeout=6.0, follow_redirects=True, headers={"User-Agent": _BROWSER_UA}, trust_env=False) as cli:
+        for idx, raw in enumerate(texts):
+            clean = re.sub(r"\r?\n+", " ", raw).strip()[:480]
+            resp = cli.get(
+                "https://api.mymemory.translated.net/get",
+                params={"q": clean, "langpair": f"{sl}|{tl}"},
+            )
+            if resp.status_code != 200:
+                raise RuntimeError(f"MyMemory HTTP {resp.status_code}")
+            data = resp.json()
+            if data.get("quotaFinished"):
+                raise RuntimeError("MyMemory quota exhausted")
+            tr = str((data.get("responseData") or {}).get("translatedText") or "").strip()
+            if not tr or "MYMEMORY WARNING:" in tr.upper():
+                raise RuntimeError("MyMemory returned warning")
+            results[idx] = tr
+    return results, sl
+
+
+def _translate_llm(texts: list[str], target_lang: str, source_lang: str = "auto") -> tuple[list[str], str]:
+    from . import agent_providers
+
+    cfg = agent_providers.get_agent_config()
+    if not cfg.get("has_api_key"):
+        raise RuntimeError("尚未配置 AI 模型 API Key，请先在「设置 → AI 模型接口」填写")
+    target = agent_providers.resolve_model_target(f"{cfg['provider']}::{cfg['model']}")
+    api_key = str(target.get("api_key") or "")
+    base_url = str(target.get("base_url") or "").rstrip("/")
+    model = str(target.get("model") or "")
+    protocol = str(target.get("protocol") or "openai").lower()
+    if not api_key or not base_url or not model:
+        raise RuntimeError("AI 模型配置不完整")
+
+    lang_label = dict(SUPPORTED_TARGET_LANGS).get(normalize_target_lang(target_lang), target_lang)
+    results = list(texts)
+
+    for start in range(0, len(texts), 25):
+        batch = texts[start : start + 25]
+        sys_prompt = (
+            f"You are a fast web page translator. Translate every string in the input JSON array "
+            f"into natural, idiomatic {lang_label} ({target_lang}). "
+            f"Preserve brand names, URLs, numbers, and code. "
+            f"Return ONLY a valid JSON array of strings with the EXACT same length ({len(batch)}), no markdown fences."
+        )
+        user_payload = json.dumps(batch, ensure_ascii=False)
+        if protocol == "anthropic":
+            url = f"{base_url}/messages"
+            headers = {
+                "x-api-key": api_key,
+                "anthropic-version": "2023-06-01",
+                "content-type": "application/json",
+            }
+            body = {
+                "model": model,
+                "max_tokens": 4096,
+                "temperature": 0.1,
+                "system": sys_prompt,
+                "messages": [{"role": "user", "content": user_payload}],
+            }
+            with httpx.Client(timeout=25.0, trust_env=True) as cli:
+                resp = cli.post(url, headers=headers, json=body)
+                if resp.status_code != 200:
+                    raise RuntimeError(f"LLM HTTP {resp.status_code}: {resp.text[:160]}")
+                payload = resp.json()
+                blocks = payload.get("content") or []
+                content = "".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict))
+        else:
+            url = f"{base_url}/chat/completions"
+            headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+            body = {
+                "model": model,
+                "temperature": 0.1,
+                "messages": [
+                    {"role": "system", "content": sys_prompt},
+                    {"role": "user", "content": user_payload},
+                ],
+            }
+            with httpx.Client(timeout=25.0, trust_env=True) as cli:
+                resp = cli.post(url, headers=headers, json=body)
+                if resp.status_code != 200:
+                    raise RuntimeError(f"LLM HTTP {resp.status_code}: {resp.text[:160]}")
+                payload = resp.json()
+                choices = payload.get("choices") or []
+                content = str(((choices[0] or {}).get("message") or {}).get("content") or "") if choices else ""
+
+        cleaned = content.strip()
+        if cleaned.startswith("```"):
+            cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+            cleaned = re.sub(r"\s*```$", "", cleaned)
+        parsed = json.loads(cleaned)
+        if not isinstance(parsed, list) or len(parsed) != len(batch):
+            raise RuntimeError("AI 翻译返回的条目数与原文不匹配")
+        for i, item in enumerate(parsed):
+            results[start + i] = str(item)
+    return results, source_lang
+
+
+def translate_batch(
+    texts: list[str],
+    *,
+    target_lang: str = "",
+    source_lang: str = "auto",
+    engine: str = "",
+) -> dict[str, Any]:
+    """Translate a list of text segments with SQLite caching and multi-engine fallback."""
+    cfg = get_translate_config()
+    eff_target = normalize_target_lang(target_lang or cfg["target_lang"])
+    eff_engine = str(engine or cfg["engine"] or "auto").strip().lower()
+    if eff_engine not in VALID_ENGINES:
+        eff_engine = "auto"
+    engine_scope = "llm" if eff_engine == "llm" else "mt"
+
+    if not texts:
+        return {"translations": [], "engine": eff_engine, "detected_lang": "", "cached": 0, "translated": 0}
+
+    cleaned_in = [str(t or "") for t in texts[:120]]
+    out = list(cleaned_in)
+
+    # Deduplicate translatable strings
+    unique_texts: list[str] = []
+    text_to_indices: dict[str, list[int]] = {}
+    for idx, raw in enumerate(cleaned_in):
+        stripped = raw.strip()
+        if not stripped or len(stripped) < 2 or _SKIP_TEXT_RE.match(stripped):
+            continue
+        if stripped not in text_to_indices:
+            text_to_indices[stripped] = []
+            unique_texts.append(stripped)
+        text_to_indices[stripped].append(idx)
+
+    if not unique_texts:
+        return {"translations": out, "engine": eff_engine, "detected_lang": "", "cached": 0, "translated": 0}
+
+    # Check persistent SQLite cache
+    key_map = {t: _cache_key(engine_scope, eff_target, t) for t in unique_texts}
+    cached_hits = _cache_get_many(list(key_map.values()))
+    misses: list[str] = []
+    cached_cnt = 0
+    for txt in unique_texts:
+        k = key_map[txt]
+        if k in cached_hits:
+            cached_cnt += 1
+            for idx in text_to_indices[txt]:
+                out[idx] = cached_hits[k]
+        else:
+            misses.append(txt)
+
+    used_engine = "cache"
+    detected_lang = ""
+    if misses:
+        if eff_engine == "bing":
+            chain = [("bing", _translate_bing)]
+        elif eff_engine == "google":
+            chain = [("google", _translate_google)]
+        elif eff_engine == "llm":
+            chain = [("llm", _translate_llm)]
+        else:
+            chain = [
+                ("bing", _translate_bing),
+                ("google", _translate_google),
+                ("mymemory", _translate_mymemory),
+                ("llm", _translate_llm),
+            ]
+        translated_misses: list[str] | None = None
+        errors: list[str] = []
+        for eng_name, fn in chain:
+            try:
+                translated_misses, detected_lang = fn(misses, eff_target, source_lang)
+                used_engine = eng_name
+                break
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"{eng_name}: {exc}")
+                continue
+        if translated_misses is None:
+            raise RuntimeError("所有翻译通道均暂不可用（" + "；".join(errors[:3]) + "）")
+
+        to_cache: list[tuple[str, str, str, str, str]] = []
+        for src_txt, dst_txt in zip(misses, translated_misses):
+            final_tr = dst_txt if dst_txt else src_txt
+            for idx in text_to_indices[src_txt]:
+                out[idx] = final_tr
+            if final_tr and final_tr != src_txt:
+                to_cache.append((key_map[src_txt], used_engine, detected_lang or source_lang, eff_target, final_tr))
+        _cache_put_many(to_cache)
+
+    return {
+        "translations": out,
+        "engine": used_engine,
+        "target_lang": eff_target,
+        "detected_lang": detected_lang,
+        "cached": cached_cnt,
+        "translated": len(misses),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Chromium Native Translate Isolated-World `element.js` Script
+# ---------------------------------------------------------------------------
+
+
+def native_translate_script_url(port: int | None = None) -> str:
+    p = int(port or config.PORT)
+    return f"http://127.0.0.1:{p}/api/v1/native-translate/element.js?tk={get_translate_token()}"
+
+
+def native_translate_security_origin(port: int | None = None) -> str:
+    p = int(port or config.PORT)
+    return f"http://127.0.0.1:{p}/"
+
+
+CHROME_LANGUAGE_MAP: dict[str, str] = {
+    "zh-CN": "Chinese (Simplified)",
+    "zh-TW": "Chinese (Traditional)",
+    "en": "English",
+    "ja": "Japanese",
+    "ko": "Korean",
+    "es": "Spanish",
+    "fr": "French",
+    "de": "German",
+    "ru": "Russian",
+    "pt": "Portuguese",
+    "it": "Italian",
+    "vi": "Vietnamese",
+    "th": "Thai",
+    "id": "Indonesian",
+    "ar": "Arabic",
+    "nl": "Dutch",
+    "pl": "Polish",
+    "tr": "Turkish",
+    "uk": "Ukrainian",
+    "hi": "Hindi",
+    "fa": "Persian",
+    "ms": "Malay",
+    "sv": "Swedish",
+    "da": "Danish",
+    "fi": "Finnish",
+    "no": "Norwegian",
+    "cs": "Czech",
+    "ro": "Romanian",
+    "hu": "Hungarian",
+    "el": "Greek",
+    "he": "Hebrew",
+    "bg": "Bulgarian",
+    "sk": "Slovak",
+    "hr": "Croatian",
+    "ca": "Catalan",
+    "tl": "Filipino",
+}
+
+
+def render_chrome_language_list() -> dict[str, dict[str, str]]:
+    """Return the exact `{"sl": ..., "tl": ...}` schema Chromium's TranslateLanguageList expects."""
+    return {"sl": dict(CHROME_LANGUAGE_MAP), "tl": dict(CHROME_LANGUAGE_MAP)}
+
+
+def render_native_element_js(*, display_mode: str = "", default_target_lang: str = "") -> str:
+    """Return the JS library loaded by Chromium's `TranslateScript` in the Translate Isolated World.
+
+    Implements the exact contract expected by Chromium's bundled
+    `components/translate/core/browser/resources/translate.js` (`cr.googleTranslate`):
+      - `google.translate.TranslateService(opts)` returning:
+        `isAvailable()`, `getDetectedLanguage()`, `translatePage(src, dst, onProgress)`, `restore()`
+      - invokes `cr.googleTranslate.onTranslateElementLoad()` once defined.
+    """
+    cfg = get_translate_config()
+    eff_mode = display_mode if display_mode in VALID_DISPLAY_MODES else cfg["display_mode"]
+    eff_target = normalize_target_lang(default_target_lang or cfg["target_lang"])
+    cfg_json = json.dumps({"displayMode": eff_mode, "defaultTarget": eff_target}, ensure_ascii=False)
+
+    return f"""(function() {{
+  'use strict';
+  const MOLTSKIN_TR_CFG = {cfg_json};
+  const SKIP_TAGS = new Set([
+    'SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA', 'INPUT', 'SELECT',
+    'OPTION', 'CODE', 'PRE', 'KBD', 'SAMP', 'SVG', 'MATH', 'CANVAS', 'IFRAME'
+  ]);
+  const SKIP_TEXT_RE = /^\\s*(?:[\\d\\s.,:;!?/%+\\-—–•·$€£¥₹@#&*()\\[\\]{{}}<>|\\\\/~^`'"=]+|https?:\\/\\/\\S+|www\\.\\S+)\\s*$/;
+
+  function isAlreadyTargetLang(txt, dst) {{
+    if (!dst || !txt) return false;
+    const low = String(dst).toLowerCase();
+    if (low.startsWith('zh')) {{
+      const cjk = (txt.match(/[\\u4e00-\\u9fff]/g) || []).length;
+      const letters = (txt.match(/[\\p{{L}}]/gu) || []).length;
+      return letters > 0 && (cjk / letters) >= 0.72;
+    }}
+    return false;
+  }}
+
+  function isSkippedElement(el) {{
+    let cur = el;
+    while (cur && cur.nodeType === 1) {{
+      const tag = cur.tagName;
+      if (tag === 'HTML' || tag === 'BODY') break;
+      if (SKIP_TAGS.has(tag)) return true;
+      if (cur.isContentEditable) return true;
+      if (cur.getAttribute && cur.getAttribute('contenteditable') === 'true') return true;
+      if (cur.classList && cur.classList.contains('moltskin-tr-bi')) return true;
+      // Honor translate="no" / .notranslate only on small leaf elements (brand badges, handles),
+      // NOT on full-page SPA roots like <html translate="no"> or <div id="__next" translate="no"> (e.g. Grok/ChatGPT).
+      const hasNoTr = (cur.getAttribute && cur.getAttribute('translate') === 'no')
+        || (cur.classList && cur.classList.contains('notranslate'));
+      if (hasNoTr) {{
+        const isContainer = tag === 'DIV' || tag === 'MAIN' || tag === 'SECTION' || tag === 'ARTICLE' || tag === 'FORM';
+        if (!isContainer || (cur.textContent || '').length < 80) return true;
+      }}
+      cur = cur.parentElement;
+    }}
+    try {{
+      const cs = window.getComputedStyle(el);
+      if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return true;
+    }} catch (_) {{}}
+    return false;
+  }}
+
+  function ensureBilingualStyle() {{
+    if (document.getElementById('moltskin-tr-style')) return;
+    const style = document.createElement('style');
+    style.id = 'moltskin-tr-style';
+    style.textContent =
+      '.moltskin-tr-bi{{display:inline;margin-left:0.35em;padding:0.04em 0.32em;border-radius:4px;' +
+      'background:rgba(59,130,246,0.08);border-left:2px solid rgba(59,130,246,0.45);' +
+      'color:inherit;font-size:0.94em;opacity:0.92;}}';
+    (document.head || document.documentElement).appendChild(style);
+  }}
+
+  function createService(opts) {{
+    const apiKey = (opts && opts.key) ? String(opts.key) : '';
+    const originBase = (typeof securityOrigin === 'string' && securityOrigin)
+      ? securityOrigin.replace(/\\/+$/, '')
+      : 'http://127.0.0.1:{int(config.PORT)}';
+    const endpoint = originBase + '/api/v1/native-translate/batch';
+
+    let active = false;
+    let detectedLang = 'und';
+    let currentSrc = 'auto';
+    let currentDst = MOLTSKIN_TR_CFG.defaultTarget || 'zh-CN';
+    let origTitle = null;
+    let activeAbort = null;
+    let io = null;
+    let mo = null;
+    let flushTimer = null;
+    let firstProgressSent = false;
+    let progressCb = null;
+
+    const translatedNodes = new Map(); // Text -> {{ orig, biEl }}
+    const observedEls = new WeakSet();
+    const pendingNodes = new Set();
+
+    function cleanupObservers() {{
+      if (flushTimer) {{ clearTimeout(flushTimer); flushTimer = null; }}
+      if (io) {{ try {{ io.disconnect(); }} catch (_) {{}} io = null; }}
+      if (mo) {{ try {{ mo.disconnect(); }} catch (_) {{}} mo = null; }}
+      if (activeAbort) {{ try {{ activeAbort.abort(); }} catch (_) {{}} activeAbort = null; }}
+      pendingNodes.clear();
+    }}
+
+    function restoreAll() {{
+      active = false;
+      cleanupObservers();
+      for (const [node, rec] of translatedNodes.entries()) {{
+        try {{
+          if (rec.biEl && rec.biEl.parentNode) rec.biEl.remove();
+          if (node.isConnected && rec.orig !== undefined) node.nodeValue = rec.orig;
+        }} catch (_) {{}}
+      }}
+      translatedNodes.clear();
+      const st = document.getElementById('moltskin-tr-style');
+      if (st) st.remove();
+      if (origTitle !== null) {{
+        try {{ document.title = origTitle; }} catch (_) {{}}
+        origTitle = null;
+      }}
+    }}
+
+    function collectTextNodes(root) {{
+      const nodes = [];
+      if (!root) return nodes;
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {{
+        acceptNode(n) {{
+          if (translatedNodes.has(n)) return NodeFilter.FILTER_REJECT;
+          const v = n.nodeValue || '';
+          const trimmed = v.trim();
+          if (trimmed.length < 2 || SKIP_TEXT_RE.test(trimmed)) return NodeFilter.FILTER_REJECT;
+          const p = n.parentElement;
+          if (!p || isSkippedElement(p)) return NodeFilter.FILTER_REJECT;
+          return NodeFilter.FILTER_ACCEPT;
+        }}
+      }});
+      let cur;
+      while ((cur = walker.nextNode())) nodes.push(cur);
+      return nodes;
+    }}
+
+    function applyTranslation(node, translatedText) {{
+      if (!active || !node.isConnected || translatedNodes.has(node)) return;
+      const orig = node.nodeValue || '';
+      const trimmed = orig.trim();
+      if (!translatedText || translatedText.trim() === trimmed) return;
+      if (MOLTSKIN_TR_CFG.displayMode === 'bilingual') {{
+        ensureBilingualStyle();
+        const span = document.createElement('span');
+        span.className = 'moltskin-tr-bi';
+        span.setAttribute('translate', 'no');
+        span.textContent = translatedText.trim();
+        try {{
+          node.parentNode.insertBefore(span, node.nextSibling);
+          translatedNodes.set(node, {{ orig, biEl: span }});
+        }} catch (_) {{}}
+      }} else {{
+        const lead = orig.match(/^\\s*/)[0];
+        const trail = orig.match(/\\s*$/)[0];
+        translatedNodes.set(node, {{ orig, biEl: null }});
+        node.nodeValue = lead + translatedText.trim() + trail;
+      }}
+    }}
+
+    async function sendBatch(items) {{
+      if (!active || !items.length) return true;
+      const ctrl = activeAbort;
+      const texts = items.map((it) => it.text);
+      const url = endpoint + (apiKey ? ('?tk=' + encodeURIComponent(apiKey)) : '');
+      const resp = await fetch(url, {{
+        method: 'POST',
+        headers: {{
+          'Content-Type': 'text/plain;charset=UTF-8',
+        }},
+        body: JSON.stringify({{
+          texts,
+          source_lang: currentSrc,
+          target_lang: currentDst,
+        }}),
+        signal: ctrl ? ctrl.signal : undefined,
+      }});
+      if (!resp.ok) {{
+        throw new Error('HTTP ' + resp.status);
+      }}
+      const json = await resp.json();
+      const data = json && json.data ? json.data : json;
+      if (data && data.detected_lang && detectedLang === 'und') {{
+        detectedLang = String(data.detected_lang);
+      }}
+      const arr = (data && Array.isArray(data.translations)) ? data.translations : [];
+      for (let i = 0; i < items.length; i++) {{
+        const tr = arr[i];
+        if (typeof tr === 'string' && tr) {{
+          if (items[i].isTitle) {{
+            if (active && origTitle !== null) document.title = tr;
+          }} else {{
+            applyTranslation(items[i].node, tr);
+          }}
+        }}
+      }}
+      return true;
+    }}
+
+    async function flushPending() {{
+      flushTimer = null;
+      if (!active || !pendingNodes.size) return;
+      const batch = [];
+      for (const item of pendingNodes) {{
+        if (item.isTitle || (item.node && item.node.isConnected && !translatedNodes.has(item.node))) {{
+          batch.push(item);
+        }}
+        pendingNodes.delete(item);
+        if (batch.length >= 45) break;
+      }}
+      if (pendingNodes.size > 0 && active) {{
+        flushTimer = setTimeout(flushPending, 40);
+      }}
+      if (!batch.length) return;
+      try {{
+        await sendBatch(batch);
+        if (active && progressCb && !firstProgressSent) {{
+          firstProgressSent = true;
+          try {{ progressCb(100, true, 0); }} catch (_) {{}}
+        }}
+      }} catch (err) {{
+        if (!active || (err && err.name === 'AbortError')) return;
+        if (progressCb && !firstProgressSent) {{
+          firstProgressSent = true;
+          try {{ progressCb(0, true, 1); }} catch (_) {{}}
+        }}
+      }}
+    }}
+
+    function queueNodes(nodes) {{
+      if (!active || !nodes.length) return;
+      for (const n of nodes) {{
+        if (translatedNodes.has(n)) continue;
+        const txt = (n.nodeValue || '').trim();
+        if (txt.length >= 2 && !SKIP_TEXT_RE.test(txt) && !isAlreadyTargetLang(txt, currentDst)) {{
+          pendingNodes.add({{ node: n, text: txt, isTitle: false }});
+        }}
+      }}
+      if (!flushTimer && pendingNodes.size > 0) {{
+        flushTimer = setTimeout(flushPending, 35);
+      }}
+    }}
+
+    function observeRoot(root) {{
+      const allNodes = collectTextNodes(root);
+      if (!allNodes.length) {{
+        if (active && progressCb && !firstProgressSent) {{
+          firstProgressSent = true;
+          try {{ progressCb(100, true, 0); }} catch (_) {{}}
+        }}
+        return;
+      }}
+      const vh = window.innerHeight || 900;
+      const immediate = [];
+      const deferred = [];
+      for (const n of allNodes) {{
+        const p = n.parentElement;
+        if (!p) continue;
+        const rect = p.getBoundingClientRect();
+        if (rect.height === 0 && rect.width === 0) continue;
+        if (rect.top <= vh + 400 && rect.bottom >= -200) {{
+          immediate.push(n);
+        }} else {{
+          deferred.push(n);
+        }}
+      }}
+      if (immediate.length) {{
+        queueNodes(immediate);
+      }} else if (deferred.length) {{
+        queueNodes(deferred.slice(0, 40));
+      }} else if (active && progressCb && !firstProgressSent) {{
+        firstProgressSent = true;
+        try {{ progressCb(100, true, 0); }} catch (_) {{}}
+      }}
+      if (io && deferred.length) {{
+        for (const n of deferred) {{
+          const p = n.parentElement;
+          if (p && !observedEls.has(p)) {{
+            observedEls.add(p);
+            io.observe(p);
+          }}
+        }}
+      }}
+    }}
+
+    return {{
+      isAvailable() {{ return true; }},
+      getDetectedLanguage() {{ return detectedLang; }},
+      translatePage(sourceLang, targetLang, onProgress) {{
+        restoreAll();
+        active = true;
+        firstProgressSent = false;
+        detectedLang = (sourceLang && sourceLang !== 'auto') ? String(sourceLang) : 'und';
+        currentSrc = sourceLang ? String(sourceLang) : 'auto';
+        currentDst = targetLang ? String(targetLang) : (MOLTSKIN_TR_CFG.defaultTarget || 'zh-CN');
+        progressCb = (typeof onProgress === 'function') ? onProgress : null;
+        activeAbort = new AbortController();
+
+        if (document.title && document.title.trim().length >= 2 && !SKIP_TEXT_RE.test(document.title)) {{
+          origTitle = document.title;
+          pendingNodes.add({{ isTitle: true, text: document.title.trim() }});
+        }}
+
+        if (typeof IntersectionObserver === 'function') {{
+          io = new IntersectionObserver((entries) => {{
+            if (!active) return;
+            const visibleNodes = [];
+            for (const entry of entries) {{
+              if (!entry.isIntersecting) continue;
+              io.unobserve(entry.target);
+              const found = collectTextNodes(entry.target);
+              for (const n of found) visibleNodes.push(n);
+            }}
+            if (visibleNodes.length) queueNodes(visibleNodes);
+          }}, {{ rootMargin: '360px 0px' }});
+        }}
+
+        observeRoot(document.body || document.documentElement);
+
+        if (typeof MutationObserver === 'function' && document.body) {{
+          let mutPending = [];
+          let mutTimer = null;
+          mo = new MutationObserver((records) => {{
+            if (!active) return;
+            for (const r of records) {{
+              for (const added of r.addedNodes) {{
+                if (added.nodeType === 1 || added.nodeType === 3) mutPending.push(added);
+              }}
+            }}
+            if (mutPending.length && !mutTimer) {{
+              mutTimer = setTimeout(() => {{
+                mutTimer = null;
+                if (!active) return;
+                const snap = mutPending.splice(0, 60);
+                for (const item of snap) {{
+                  if (!item.isConnected) continue;
+                  if (item.nodeType === 3) {{
+                    if (!translatedNodes.has(item) && item.parentElement && !isSkippedElement(item.parentElement)) {{
+                      queueNodes([item]);
+                    }}
+                  }} else if (!isSkippedElement(item)) {{
+                    observeRoot(item);
+                  }}
+                }}
+              }}, 260);
+            }}
+          }});
+          mo.observe(document.body, {{ childList: true, subtree: true }});
+        }}
+      }},
+      restore() {{
+        restoreAll();
+      }},
+    }};
+  }}
+
+  window.google = window.google || {{}};
+  window.google.translate = window.google.translate || {{}};
+  window.google.translate.TranslateService = createService;
+
+  if (window.cr && window.cr.googleTranslate && typeof window.cr.googleTranslate.onTranslateElementLoad === 'function') {{
+    window.cr.googleTranslate.onTranslateElementLoad();
+  }}
+}})();
+"""
