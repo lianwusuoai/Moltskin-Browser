@@ -2,7 +2,7 @@
 
 # Moltskin Chromium 指纹能力对照
 
-当前锁定版本为 Chromium `159.0.8154.59`（10 个正交 C++ 子系统补丁 `0001..0010`，由原 42 个增量补丁合并，共改动 110 个 Chromium 文件、`+8,044 / -103` 行 diff / `10,727` 行补丁总长，并附带 V8 子仓补丁 `patches/v8/0001-v8-inspector-suppress-console-preview.patch`）。`159.0.8154.59` 预编译安装包与独立内核已覆盖 **macOS `arm64`**（`v1.0.17` / `v116` 内核实装全部 **39 项** 原生能力探针，含 `moltskin-widevine-cdm-path`、V8 控制台预览抑制与 300+ 系统出厂字体白名单）、**Windows `x64`**（`v1.0.17` / `v116` 内核，`38/38` 项能力 + Widevine CDM + V8 控制台预览抑制）及 **Linux `x86-64`**（`v1.0.8` `.deb` / `.tar.gz`，`37/37` 项能力，并支持 [`chromium/build_linux.py`](../../chromium/build_linux.py) 源码构建）。全部 **40 项**原生能力探针（`--moltskin-capabilities`）已在真机验证并在全桌面端源码补丁中就绪。
+当前锁定版本为 Chromium `159.0.8154.113`（10 个正交 C++ 子系统补丁 `0001..0010`，由原 42 个增量补丁合并，共改动 110 个 Chromium 文件、`+8,044 / -103` 行 diff / `10,727` 行补丁总长，并附带 V8 子仓补丁 `patches/v8/0001-v8-inspector-suppress-console-preview.patch`）。`159.0.8154.113` 预编译安装包与独立内核已覆盖 **macOS `arm64`**（`v1.0.18` / `v117` 内核实装 **39 项** 原生能力探针，含 `moltskin-widevine-cdm-path`、V8 控制台预览抑制与 300+ 系统出厂字体白名单）与 **Windows `x64`**（`v1.0.18` / `v117` 内核，`38/38` 项能力 + Widevine CDM + V8 控制台预览抑制），**Linux `x86-64`** 提供 `v1.0.8`（`159.0.8154.59` `.deb` / `.tar.gz`，`37/37` 项能力，并支持 [`chromium/build_linux.py`](../../chromium/build_linux.py) 源码构建）。全部 **40 项**原生能力探针（`--moltskin-capabilities`，含 `moltskin-speech-factory-only`）已在真机验证并在全桌面端源码补丁中就绪。
 
 Chromium 环境可按窗口选择运行平台、架构、屏幕尺寸、像素比和 WebGL 显卡型号，不再固定报告本机操作系统或 GPU。Canvas 2D 与 WebGL 像素噪声、AudioContext 指纹噪声可按环境开启，面板还可以分别限制 Canvas 2D 读取、WebGL 显卡调试信息、本机字体枚举、音视频采集和网站定位。[锁定版本](../../chromium/upstream.json) · [上游安全 SLA](../../chromium/UPSTREAM_SLA.md) · [Chromium 启动器](../../moltskin/services/core/chromium.py)
 

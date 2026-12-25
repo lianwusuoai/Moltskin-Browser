@@ -34,6 +34,7 @@ class ProxyTestRequest(BaseModel):
     username: str | None = None
     password: str | None = None
     channel: Literal["ipinfo", "decodo", "ipapi", "ipify"] = "ipinfo"
+    exclude_profile_id: str | None = Field(default=None, max_length=80)
 
 
 class ProfileProxyAssignRequest(BaseModel):
@@ -295,13 +296,86 @@ def delete_proxy(proxy_id: str):
     return {"data": {"id": proxy_id, "deleted": True}}
 
 
+def _exit_ip_usage(
+    exit_ip: str | None,
+    *,
+    exclude_profile_id: str | None = None,
+    exclude_proxy_id: str | None = None,
+) -> dict[str, Any] | None:
+    """Report whether an exit IP is already bound to active profiles or saved proxies."""
+    clean_ip = str(exit_ip or "").strip()
+    if not clean_ip:
+        return None
+    norm_ip = clean_ip.lower()
+    exclude_pid = str(exclude_profile_id or "").strip()
+    exclude_px = str(exclude_proxy_id or "").strip()
+    with db.session() as conn:
+        prof_rows = conn.execute(
+            """
+            SELECT DISTINCT p.id, p.name
+            FROM profiles p
+            LEFT JOIN proxies px ON px.id = p.proxy_id
+            WHERE LOWER(TRIM(COALESCE(px.exit_ip, ''))) = ?
+               OR LOWER(TRIM(COALESCE(p.bound_exit_ip, ''))) = ?
+            ORDER BY p.name ASC
+            """,
+            (norm_ip, norm_ip),
+        ).fetchall()
+        proxy_rows = conn.execute(
+            "SELECT id FROM proxies WHERE LOWER(TRIM(COALESCE(exit_ip, ''))) = ?",
+            (norm_ip,),
+        ).fetchall()
+
+    used_by_self = False
+    other_profiles: list[dict[str, str]] = []
+    for row in prof_rows:
+        if exclude_pid and row["id"] == exclude_pid:
+            used_by_self = True
+            continue
+        other_profiles.append({"id": row["id"], "name": row["name"]})
+
+    other_proxy_count = sum(1 for row in proxy_rows if not exclude_px or row["id"] != exclude_px)
+    return {
+        "exit_ip": clean_ip,
+        "used": len(other_profiles) > 0,
+        "profile_count": len(other_profiles),
+        "profiles": other_profiles[:8],
+        "used_by_self": used_by_self,
+        "proxy_count": other_proxy_count,
+    }
+
+
+def _attach_exit_ip_usage(
+    result: dict[str, Any] | None,
+    *,
+    exclude_profile_id: str | None = None,
+    exclude_proxy_id: str | None = None,
+) -> dict[str, Any] | None:
+    if not isinstance(result, dict):
+        return result
+    if result.get("status") in ("ok", "slow") and result.get("exit_ip"):
+        usage = _exit_ip_usage(
+            result.get("exit_ip"),
+            exclude_profile_id=exclude_profile_id,
+            exclude_proxy_id=exclude_proxy_id,
+        )
+        if usage is not None:
+            result = {**result, "exit_ip_usage": usage}
+    return result
+
+
 @router.post("/api/v1/proxies/{proxy_id}/check")
-def check_proxy(proxy_id: str, channel: str | None = None):
+def check_proxy(proxy_id: str, channel: str | None = None, exclude_profile_id: str | None = None):
     with db.session() as conn:
         row = conn.execute("SELECT * FROM proxies WHERE id=?", (proxy_id,)).fetchone()
     if row is None:
         raise HTTPException(404, detail={"code": "PROXY_NOT_FOUND", "message": "代理不存在"})
     result = proxy_checker.check_and_save(dict(row), channel=channel)
+    result = _attach_exit_ip_usage(
+        result,
+        exclude_profile_id=exclude_profile_id,
+        exclude_proxy_id=proxy_id,
+    )
     db.log("proxy.check", proxy_id, {"status": result["status"]})
     return {"data": result}
 
@@ -351,6 +425,7 @@ def test_proxy_endpoint(payload: ProxyTestRequest):
         encrypt(password) if password else None,
         channel=payload.channel,
     )
+    result = _attach_exit_ip_usage(result, exclude_profile_id=payload.exclude_profile_id)
     return {"data": result}
 
 
@@ -454,6 +529,11 @@ def assign_profile_proxy(profile_id: str, payload: ProfileProxyAssignRequest):
             px_row = conn.execute("SELECT * FROM proxies WHERE id=?", (target_proxy_id,)).fetchone()
         if px_row is not None and (payload.mode == "custom" or px_row["status"] == "unchecked"):
             check_res = proxy_checker.check_and_save(dict(px_row), channel=payload.channel)
+            check_res = _attach_exit_ip_usage(
+                check_res,
+                exclude_profile_id=profile_id,
+                exclude_proxy_id=target_proxy_id,
+            )
 
     db.log("profile.proxy_assign", profile_id, {"mode": payload.mode, "proxy_id": target_proxy_id})
     updated = get_profile_row(profile_id)
@@ -512,7 +592,8 @@ def check_proxies(payload: dict[str, Any]):
             row = conn.execute("SELECT * FROM proxies WHERE id=?", (proxy_id,)).fetchone()
         if row is None:
             return {"id": proxy_id, "status": "failed", "error": "not found"}
-        return proxy_checker.check_and_save(dict(row))
+        res = proxy_checker.check_and_save(dict(row))
+        return _attach_exit_ip_usage(res, exclude_proxy_id=proxy_id) or res
 
     if not ids:
         return {"data": []}

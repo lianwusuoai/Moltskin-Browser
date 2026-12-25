@@ -221,7 +221,7 @@ command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 
 本项目热烈欢迎大家通过 [GitHub Issues](https://github.com/yushui2022/Moltskin-Browser/issues) 和 Pull Request 共同协作开发，后续也将逐步转向**由社区共同开发与维护**。
 
-欢迎扫码加入 **Moltskin 浏览器微信交流群（Moltskin浏览器开发群）**，一起交流指纹配置、多账号防关联经验、AI Agent 自动化玩法与源码共建（二维码 **2026 年 12 月 26 日前有效**；如已过期，请在 [GitHub Issues](https://github.com/yushui2022/Moltskin-Browser/issues) 留言获取最新入群码）：
+欢迎扫码加入 **Moltskin 浏览器微信交流群（Moltskin浏览器开发群）**，一起交流指纹配置、多账号防关联经验、AI Agent 自动化玩法与源码共建（二维码 **2027 年 1 月 1 日前有效**；如已过期，请在 [GitHub Issues](https://github.com/yushui2022/Moltskin-Browser/issues) 留言获取最新入群码）：
 
 <p align="center">
   <img src="../wechat-group-qr.png" width="240" alt="Moltskin 浏览器微信交流群二维码">

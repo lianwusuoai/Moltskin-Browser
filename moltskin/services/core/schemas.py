@@ -135,6 +135,7 @@ class ChromiumPresetRequest(BaseModel):
     exclude_signatures: list[str] = Field(default_factory=list, max_length=5000)
     avoid_existing: bool = True
     min_window_size: str = ""
+    noise_mode: Literal["stealth", "isolation"] = "stealth"
 
 
 class DuplicateProfileRequest(BaseModel):

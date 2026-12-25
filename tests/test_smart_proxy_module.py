@@ -525,3 +525,91 @@ def test_settings_proxy_relay_mode_and_system_proxy_api(data_dir, monkeypatch):
         sys_probe = client.get("/api/v1/network/system-proxy?probe=true").raise_for_status().json()["data"]
         assert sys_probe["status"] == "ok"
         assert sys_probe["exit_ip"] == "156.9.146.47"
+
+
+def test_proxy_check_reports_exit_ip_duplicate_usage_and_excludes_self(data_dir, monkeypatch):
+    """Ordinary proxy test/check reports whether an exit IP is fresh, self-only, or shared by other profiles."""
+    db.init_db()
+    fake_probe = {
+        "status": "ok",
+        "exit_ip": "12.104.2.225",
+        "country": "US",
+        "region": "Massachusetts",
+        "city": "Boston",
+        "timezone": "America/New_York",
+        "locale": "en-US",
+        "latitude": 42.35848,
+        "longitude": -71.060074,
+        "latency_ms": 88,
+        "isp_org": "AS7018 AT&T Services",
+        "ip_type": "residential",
+        "ip_type_label": "住宅 IP",
+        "purity_score": 96,
+        "usage_label": "高纯净度",
+        "error": None,
+    }
+    monkeypatch.setattr(proxy_checker, "check_proxy", lambda *a, **kw: dict(fake_probe))
+
+    headers = {"Authorization": f"Bearer {get_token()}"}
+    with TestClient(main.app, headers=headers) as client:
+        # 1. Fresh exit IP: never used by any profile or proxy yet
+        r_fresh = client.post(
+            "/api/v1/proxies/test",
+            json={"protocol": "socks5", "host": "198.11.36.187", "port": 1324},
+        ).raise_for_status().json()["data"]
+        assert r_fresh["exit_ip_usage"] == {
+            "exit_ip": "12.104.2.225",
+            "used": False,
+            "profile_count": 0,
+            "profiles": [],
+            "used_by_self": False,
+            "proxy_count": 0,
+        }
+
+        # 2. Bind proxy with that exit IP to Profile A
+        px_a = client.post(
+            "/api/v1/proxies",
+            json={"name": "US-Boston-A", "protocol": "socks5", "host": "198.11.36.187", "port": 1324},
+        ).raise_for_status().json()["data"]["id"]
+        client.post(f"/api/v1/proxies/{px_a}/check").raise_for_status()
+        p_a = client.post(
+            "/api/v1/profiles",
+            json={"name": "muse_1", "proxy_id": px_a},
+        ).raise_for_status().json()["data"]["id"]
+
+        # 3. Retesting on Profile A itself excludes self -> used=False, used_by_self=True
+        r_self = client.post(
+            f"/api/v1/proxies/{px_a}/check?exclude_profile_id={p_a}",
+        ).raise_for_status().json()["data"]
+        assert r_self["exit_ip_usage"]["used"] is False
+        assert r_self["exit_ip_usage"]["profile_count"] == 0
+        assert r_self["exit_ip_usage"]["used_by_self"] is True
+        assert r_self["exit_ip_usage"]["proxy_count"] == 0
+
+        # 4. Testing for a new profile (or Profile B) warns that muse_1 already uses this exit IP
+        p_b = client.post("/api/v1/profiles", json={"name": "muse_2"}).raise_for_status().json()["data"]["id"]
+        r_dup = client.post(
+            "/api/v1/proxies/test",
+            json={
+                "protocol": "socks5",
+                "host": "198.11.36.188",
+                "port": 1324,
+                "exclude_profile_id": p_b,
+            },
+        ).raise_for_status().json()["data"]
+        assert r_dup["exit_ip_usage"]["used"] is True
+        assert r_dup["exit_ip_usage"]["profile_count"] == 1
+        assert r_dup["exit_ip_usage"]["profiles"] == [{"id": p_a, "name": "muse_1"}]
+        assert r_dup["exit_ip_usage"]["used_by_self"] is False
+        assert r_dup["exit_ip_usage"]["proxy_count"] == 1
+
+        # 5. Also detects profiles matched via bound_exit_ip (even if proxy row has no exit_ip yet)
+        p_c = client.post("/api/v1/profiles", json={"name": "muse_3"}).raise_for_status().json()["data"]["id"]
+        with db.session() as conn:
+            conn.execute("UPDATE profiles SET bound_exit_ip=? WHERE id=?", ("12.104.2.225", p_c))
+        r_dup2 = client.post(
+            "/api/v1/proxies/test",
+            json={"protocol": "socks5", "host": "198.11.36.189", "port": 1324, "exclude_profile_id": p_b},
+        ).raise_for_status().json()["data"]
+        assert r_dup2["exit_ip_usage"]["profile_count"] == 2
+        assert [x["name"] for x in r_dup2["exit_ip_usage"]["profiles"]] == ["muse_1", "muse_3"]

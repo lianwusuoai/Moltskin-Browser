@@ -5587,7 +5587,16 @@
     "原目录已被替换，仅删除回收站记录？": "تم استبدال المجلد الأصلي — حذف سجل سلة المحذوفات فقط؟",
     "仅删除记录（保留文件）": "حذف السجل فقط (الاحتفاظ بالملفات)",
     "部分原目录已被替换，仅清理这些记录？": "تم استبدال بعض المجلدات — تنظيف هذه السجلات فقط؟",
-    "仅清理记录（保留文件）": "تنظيف السجلات فقط (الاحتفاظ بالملفات)"
+    "仅清理记录（保留文件）": "تنظيف السجلات فقط (الاحتفاظ بالملفات)",
+    "指纹噪声档位": "Fingerprint noise tier",
+    "默认指纹噪声档位": "Default fingerprint noise tier",
+    "高敏风控（推荐 · 无噪声）": "High-Risk Stealth (Recommended · No Noise)",
+    "多号强隔离（开噪声）": "Multi-Account Isolation (Noise On)",
+    "高敏风控保持原生 Canvas/Audio 渲染，可避开 FingerprintJS Pro / 支付 / 广告风控的 ML 噪声评分；多号强隔离会为同机多号叠加像素与音频微扰防哈希关联。": "High-Risk Stealth keeps native Canvas/Audio output to avoid ML noise scoring on FingerprintJS Pro, payment, and ad platforms; Multi-Account Isolation adds deterministic pixel and audio perturbation to decorrelate profiles on the same host.",
+    "已恢复出厂默认偏好（同系统随机硬件 · 字体受限 · 高敏风控无噪声 · 按 IP 匹配语言）": "Restored factory defaults (same-OS random hardware · restricted fonts · stealth no-noise · IP-matched language)",
+    "当前状态：已随新版本自动切换为关闭（避免触发风控检测）；如需播放 DRM 视频可随时切回「自动复用本机」": "Status: Automatically switched to Off on upgrade (prevents anti-fraud false positives); switch back to Auto-Detect anytime for DRM playback",
+    "✓ 该出口 IP 尚未在本软件中使用过": "✓ This exit IP has not been used in Moltskin yet",
+    "✓ 仅当前环境正在使用此出口 IP，无其他环境共用": "✓ Only this profile uses this exit IP (no other profiles share it)"
   },
   "tpl": [
     [
@@ -7573,6 +7582,18 @@
     [
       "${X}月${X}日",
       "${2}/${1}"
+    ],
+    [
+      "⚠ 该出口 IP 已被 ${X} 个环境使用：${X}",
+      "⚠ Exit IP already used by ${1} profile(s): ${2}"
+    ],
+    [
+      "⚠ 该出口 IP 已被 ${X} 个环境使用",
+      "⚠ Exit IP already used by ${1} profile(s)"
+    ],
+    [
+      "✓ 暂无环境使用此出口 IP（代理池已有 ${X} 条同出口记录）",
+      "✓ Not used by any profile yet (${1} matching entry in proxy pool)"
     ]
   ],
   "exact": {

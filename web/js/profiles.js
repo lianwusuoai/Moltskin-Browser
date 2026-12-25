@@ -244,6 +244,40 @@ async function applyTemplateHardwarePreset(osFamily, templateDefaults = {}) {
   }
 }
 
+function currentNoiseMode(prefix) {
+  const canvasOn = Boolean($(prefix + "CanvasNoise")?.checked);
+  const audioOn = Boolean($(prefix + "AudioNoise")?.checked);
+  if (!canvasOn && !audioOn) return "stealth";
+  if (canvasOn && audioOn) return "isolation";
+  return "custom";
+}
+
+function syncNoiseTierUi(prefix) {
+  const bar = $(prefix + "NoiseTierBar");
+  if (!bar) return;
+  const mode = currentNoiseMode(prefix);
+  const canvasEl = $(prefix + "CanvasNoise");
+  const audioEl = $(prefix + "AudioNoise");
+  const disabled = Boolean(canvasEl?.disabled && audioEl?.disabled);
+  for (const btn of bar.querySelectorAll("[data-noise-tier]")) {
+    const tier = btn.dataset.noiseTier;
+    const active = tier === mode;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+    btn.disabled = disabled;
+  }
+}
+
+function applyNoiseTier(prefix, tier) {
+  const enable = tier === "isolation";
+  const canvasEl = $(prefix + "CanvasNoise");
+  const audioEl = $(prefix + "AudioNoise");
+  if (canvasEl && !canvasEl.disabled) canvasEl.checked = enable;
+  if (audioEl && !audioEl.disabled) audioEl.checked = enable;
+  syncNoiseTierUi(prefix);
+  if (prefix === "f") renderEditorSettings();
+}
+
 async function applyGeneratedChromiumPreset(osFamily = null) {
   const form = profileForm;
   if (!form || form.saving || form.generatingPreset || $("fLocalFonts").disabled) return false;
@@ -251,6 +285,7 @@ async function applyGeneratedChromiumPreset(osFamily = null) {
     $("fPresetOsFamily").value, $("fChromiumVersion").value, $("fProxy").value, readEditorPreset(),
   ]);
   const before = selection();
+  const desiredNoiseMode = ($("fCanvasNoise")?.checked || $("fAudioNoise")?.checked) ? "isolation" : "stealth";
   form.generatingPreset = true;
   $("fGenerateChromiumPreset").disabled = true;
   renderPresetAction();
@@ -261,6 +296,7 @@ async function applyGeneratedChromiumPreset(osFamily = null) {
         os_family: osFamily || $("fPresetOsFamily").value || "auto",
         chromium_version: $("fChromiumVersion").value || "",
         proxy_id: $("fProxy").value || null,
+        noise_mode: desiredNoiseMode,
       }),
     });
     if (profileForm !== form || $("fLocalFonts").disabled) return false;
@@ -280,6 +316,7 @@ async function applyGeneratedChromiumPreset(osFamily = null) {
       if (control.type === "checkbox") control.checked = Boolean(value);
       else control.value = String(value);
     }
+    syncNoiseTierUi("f");
     validateUserAgent("f");
     toggleGeoCustomFields("f");
     form.generatedBundle = preset;
@@ -652,6 +689,7 @@ function setEngineFields(prefix, saved = null) {
   $(prefix + "AudioNoiseHint").textContent = locked ? "关闭此窗口后可修改音频噪声。" :
     !state.engine ? "正在读取内核设置…" : !audioNoiseSupported ? "当前内核不支持音频噪声，请更新内核后使用。" :
     "开启后，OfflineAudioContext 渲染结果和解码音频会带稳定的微小样本扰动，听感不变。";
+  syncNoiseTierUi(prefix);
   const speechFactory = $(prefix + "SpeechFactoryOnly");
   if (speechFactory) {
     const speechFactorySupported = capabilities?.supports_speech_factory_only_policy === true;
@@ -809,6 +847,18 @@ $("fGenerateChromiumPreset").onclick = () => applyGeneratedChromiumPreset();
 $("bEngine").onchange = () => { setEngineFields("b"); toggleGeoCustomFields("b"); renderStartupHint("b"); };
 $("bHeadless").onchange = $("bStartupPage").onchange = () => renderStartupHint("b");
 for (const prefix of ["f", "b"]) {
+  const tierBar = $(prefix + "NoiseTierBar");
+  if (tierBar) {
+    for (const btn of tierBar.querySelectorAll("[data-noise-tier]")) {
+      btn.addEventListener("click", () => applyNoiseTier(prefix, btn.dataset.noiseTier));
+    }
+  }
+  for (const ctl of ["CanvasNoise", "AudioNoise"]) {
+    $(prefix + ctl)?.addEventListener("change", () => {
+      syncNoiseTierUi(prefix);
+      if (prefix === "f") renderEditorSettings();
+    });
+  }
   $(prefix + "PlatformPreview").insertAdjacentHTML("beforeend", `<div class="preview-fields">
     <p class="preview-note">这些设置仅用于本地测试页的 UA-CH 读数。常规网页沿用“指纹设置”中的运行平台或本机默认值。</p>
     <div class="field"><label for="${prefix}PreviewPlatform">测试系统</label><select class="select" id="${prefix}PreviewPlatform"><option value="">跟随本机系统</option></select></div>
@@ -902,7 +952,7 @@ async function openProfileModal(id = null, {engine = "chromium", section = "prof
       block_images: Boolean(pd.block_images),
       chromium_mute_audio: Boolean(pd.chromium_mute_audio),
       chromium_canvas_noise: Boolean(pd.chromium_canvas_noise),
-      chromium_audio_noise: pd.chromium_audio_noise !== undefined ? Boolean(pd.chromium_audio_noise) : true,
+      chromium_audio_noise: Boolean(pd.chromium_audio_noise),
       chromium_speech_factory_only: false,
     };
   }

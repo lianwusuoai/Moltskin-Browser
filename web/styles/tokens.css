@@ -246,6 +246,7 @@
   background: var(--panel); color: var(--text); font-weight: 600;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
+.cx-seg-btn:disabled { opacity: .5; cursor: not-allowed; }
 .cx-icon-btn {
   display: inline-flex; align-items: center; gap: 4px;
   height: 28px; padding: 0 9px; border-radius: 8px;
@@ -1112,6 +1113,12 @@ tr:hover .group-edit-btn, .group-cell:focus-within .group-edit-btn { opacity: 1;
 }
 :root[data-mode="dark"] .proxy-check-pill.err {
   background: #2f1417; color: #fca5a5; border-color: #7f1d1d;
+}
+:root[data-mode="dark"] .proxy-ip-usage.fresh {
+  background: rgba(16, 185, 129, 0.16); color: #6ee7b7; border-color: rgba(52, 211, 153, 0.35);
+}
+:root[data-mode="dark"] .proxy-ip-usage.dup {
+  background: rgba(245, 158, 11, 0.16); color: #fcd34d; border-color: rgba(251, 191, 36, 0.38);
 }
 :root[data-mode="dark"] .ip-edit-btn:hover {
   background: var(--accent-soft); color: var(--accent-strong);

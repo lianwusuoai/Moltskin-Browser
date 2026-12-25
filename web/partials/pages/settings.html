@@ -370,11 +370,22 @@
                 <input class="input mono" id="pdUserAgent" type="text" dir="ltr" maxlength="512" placeholder="Mozilla/5.0 (...) 留空则自动匹配所选平台内核">
               </div>
 
+              <div class="field">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                  <label style="margin:0">默认指纹噪声档位</label>
+                  <div class="cx-seg" id="pdNoiseTierBar" role="group" aria-label="默认指纹噪声档位">
+                    <button type="button" class="cx-seg-btn active" data-pd-noise-tier="stealth">高敏风控（推荐 · 无噪声）</button>
+                    <button type="button" class="cx-seg-btn" data-pd-noise-tier="isolation">多号强隔离（开噪声）</button>
+                  </div>
+                </div>
+                <span class="hint">高敏风控保持原生 Canvas/Audio 渲染，可避开 FingerprintJS Pro / 支付 / 广告风控的 ML 噪声评分；多号强隔离会为同机多号叠加像素与音频微扰防哈希关联。</span>
+              </div>
+
               <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:8px 12px;border-radius:var(--r-md);background:var(--panel-2);border:1px solid var(--border);font-size:12.5px">
                 <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="pdBlockImages"><span>默认开启无图省流模式</span></label>
                 <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="pdMuteAudio"><span>默认窗口静音</span></label>
                 <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="pdCanvasNoise"><span>默认开启 Canvas 像素微噪声</span></label>
-                <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="pdAudioNoise" checked><span>默认开启 Audio 音频微噪声</span></label>
+                <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="pdAudioNoise"><span>默认开启 Audio 音频微噪声</span></label>
                 <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="pdShowBookmarkBar" checked><span>默认始终显示书签栏</span></label>
               </div>
 

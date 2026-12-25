@@ -281,6 +281,7 @@ def create_chromium_fingerprint_preset(payload: ChromiumPresetRequest = Body(def
             proxy_exit_ip=px_exit_ip,
             exclude_signatures=exclude_counts or None,
             min_window_size=payload.min_window_size,
+            noise_mode=payload.noise_mode,
         )
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "INVALID_PRESET_REQUEST", "message": str(exc)}) from exc

@@ -1186,6 +1186,7 @@ def init_db() -> None:
                 if not conn.in_transaction:
                     conn.execute("BEGIN IMMEDIATE")
                 _repair_profiles(conn)
+            _migrate_widevine_default_off(conn)
             for key, value in config.DEFAULTS.items():
                 conn.execute(
                     "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)",
@@ -2547,6 +2548,43 @@ def _migrate(conn: sqlite3.Connection) -> None:
                    )
             """
         )
+
+    _migrate_widevine_default_off(conn)
+
+
+def _migrate_widevine_default_off(conn: sqlite3.Connection) -> None:
+    """One-time upgrade migration: flip legacy persisted ``widevine_cdm_mode='auto'`` to ``'off'``.
+
+    Prior to v1.0.19 the default was ``auto``, so upgrading users who previously clicked Save
+    in Settings still have ``"auto"`` persisted in SQLite and would silently hit Issue #110
+    (unsigned Widevine CDM triggering FingerprintJS Pro ``anti_detect_browser: true``).
+    Explicit ``custom`` paths are preserved, and once the marker is recorded any later user
+    opt-in back to ``auto`` is respected across restarts.
+    """
+    marker_key = "_migration_widevine_default_off_v1"
+    if conn.execute("SELECT 1 FROM settings WHERE key = ?", (marker_key,)).fetchone():
+        return
+    row = conn.execute("SELECT value FROM settings WHERE key = 'widevine_cdm_mode'").fetchone()
+    if row is not None:
+        try:
+            current = json.loads(row["value"])
+        except (TypeError, json.JSONDecodeError):
+            current = row["value"]
+        if str(current or "").strip().lower() == "auto":
+            conn.execute(
+                "UPDATE settings SET value = ? WHERE key = 'widevine_cdm_mode'",
+                (json.dumps("off"),),
+            )
+            conn.execute(
+                "INSERT INTO settings(key, value) VALUES ('widevine_auto_migrated_notice', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (json.dumps(True),),
+            )
+    conn.execute(
+        "INSERT INTO settings(key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (marker_key, json.dumps(True)),
+    )
 
 
 def get_settings(defaults: dict[str, Any], *, conn: sqlite3.Connection | None = None) -> dict[str, Any]:

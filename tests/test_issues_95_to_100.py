@@ -37,7 +37,7 @@ def _mock_modern_catalog(monkeypatch, tmp_path: Path) -> None:
 
 
 def test_issue95_factory_defaults_enable_isolation_and_preserve_personal_browser(data_dir: Path, monkeypatch):
-    """Issue #95: new profiles default to random same-OS hardware, restricted fonts, and audio noise (canvas off)."""
+    """Issue #95 + P0 stealth unification: new profiles default to random same-OS hardware, restricted fonts, and clean stealth (canvas/audio noise off)."""
     _mock_modern_catalog(monkeypatch, data_dir)
     db.init_db()
 
@@ -46,10 +46,10 @@ def test_issue95_factory_defaults_enable_isolation_and_preserve_personal_browser
         pd = client.get("/api/v1/settings").raise_for_status().json()["data"]["profile_defaults"]
         assert pd["hardware_mode"] == "random_auto"
         assert pd["local_fonts"] == "restricted"
-        assert pd["chromium_audio_noise"] is True
+        assert pd["chromium_audio_noise"] is False
         assert pd["chromium_canvas_noise"] is False
 
-        # 2. Bare POST /api/v1/profiles gets distinct coherent same-OS hardware, restricted fonts, audio noise
+        # 2. Bare POST /api/v1/profiles gets distinct coherent same-OS hardware, restricted fonts, stealth no-noise
         p1 = client.post("/api/v1/profiles", json={"name": "DefaultIso-1"}).raise_for_status().json()["data"]
         p2 = client.post("/api/v1/profiles", json={"name": "DefaultIso-2"}).raise_for_status().json()["data"]
         expected_os = host_platform.family if host_platform.family in ("macos", "windows", "linux") else "windows"
@@ -61,7 +61,7 @@ def test_issue95_factory_defaults_enable_isolation_and_preserve_personal_browser
             assert p["chromium_hardware_concurrency"] > 0
             assert p["chromium_device_memory"] > 0
             assert p["local_fonts"] == "restricted"
-            assert p["chromium_audio_noise"] is True
+            assert p["chromium_audio_noise"] is False
             assert p["chromium_canvas_noise"] is False
             assert p["chromium_user_agent"] == ""  # same-OS keeps native reduced UA
             assert cp.compatibility_error(
@@ -72,13 +72,19 @@ def test_issue95_factory_defaults_enable_isolation_and_preserve_personal_browser
             ) == ""
         assert cp.hardware_signature(p1) != cp.hardware_signature(p2)
 
-        # 3. Caller explicit opt-out still works
+        # 3. Caller explicit opt-out (fonts) & opt-in (isolation noise) still work
         explicit = client.post(
             "/api/v1/profiles",
-            json={"name": "ExplicitOptOut", "local_fonts": "standard", "chromium_audio_noise": False},
+            json={
+                "name": "ExplicitOptIn",
+                "local_fonts": "standard",
+                "chromium_canvas_noise": True,
+                "chromium_audio_noise": True,
+            },
         ).raise_for_status().json()["data"]
         assert explicit["local_fonts"] == "standard"
-        assert explicit["chromium_audio_noise"] is False
+        assert explicit["chromium_canvas_noise"] is True
+        assert explicit["chromium_audio_noise"] is True
 
         # 4. Personal Browser remains 100% pure native (no spoofed hardware, standard fonts, no noise)
         personal = default_browser.ensure_default_browser(create_if_missing=True)

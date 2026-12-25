@@ -255,7 +255,7 @@ async function loadSettings() {
     $("sPortScanAllow").value = s.port_scan_allowlist ?? "";
     if ($("sWidevineMode")) $("sWidevineMode").value = s.widevine_cdm_mode || "off";
     if ($("sWidevinePath")) $("sWidevinePath").value = s.widevine_cdm_path || "";
-    syncWidevineUi(s.widevine_status || null);
+    syncWidevineUi(s.widevine_status || null, Boolean(s.widevine_auto_migrated_notice));
     $("dataDir").textContent = s.data_dir || "data/";
     syncSettingSwitches();
     renderEngine(engine);
@@ -839,11 +839,36 @@ function hydrateProfileDefaultsForm(pd, engine) {
   if ($("pdBlockImages")) $("pdBlockImages").checked = Boolean(d.block_images);
   if ($("pdMuteAudio")) $("pdMuteAudio").checked = Boolean(d.chromium_mute_audio);
   if ($("pdCanvasNoise")) $("pdCanvasNoise").checked = Boolean(d.chromium_canvas_noise);
-  if ($("pdAudioNoise")) $("pdAudioNoise").checked = d.chromium_audio_noise !== undefined ? Boolean(d.chromium_audio_noise) : true;
+  if ($("pdAudioNoise")) $("pdAudioNoise").checked = Boolean(d.chromium_audio_noise);
   if ($("pdShowBookmarkBar")) $("pdShowBookmarkBar").checked = d.show_bookmark_bar !== false;
   syncProfileDefaultsLangState();
   syncProfileDefaultsHardwareState();
+  syncProfileDefaultsNoiseTierUi();
 }
+
+function syncProfileDefaultsNoiseTierUi() {
+  const bar = $("pdNoiseTierBar");
+  if (!bar) return;
+  const c = Boolean($("pdCanvasNoise")?.checked);
+  const a = Boolean($("pdAudioNoise")?.checked);
+  const mode = (!c && !a) ? "stealth" : (c && a) ? "isolation" : "custom";
+  for (const btn of bar.querySelectorAll("[data-pd-noise-tier]")) {
+    const active = btn.dataset.pdNoiseTier === mode;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  }
+}
+
+$("pdNoiseTierBar")?.querySelectorAll("[data-pd-noise-tier]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const enable = btn.dataset.pdNoiseTier === "isolation";
+    if ($("pdCanvasNoise")) $("pdCanvasNoise").checked = enable;
+    if ($("pdAudioNoise")) $("pdAudioNoise").checked = enable;
+    syncProfileDefaultsNoiseTierUi();
+  });
+});
+$("pdCanvasNoise")?.addEventListener("change", syncProfileDefaultsNoiseTierUi);
+$("pdAudioNoise")?.addEventListener("change", syncProfileDefaultsNoiseTierUi);
 
 function syncProfileDefaultsLangState() {
   const mode = $("pdLangMode")?.value || "auto_ip";
@@ -944,14 +969,14 @@ $("pdResetBtn")?.addEventListener("click", async () => {
           block_images: false,
           chromium_mute_audio: false,
           chromium_canvas_noise: false,
-          chromium_audio_noise: true,
+          chromium_audio_noise: false,
           show_bookmark_bar: true,
         },
       }),
     });
     settingsCache = res;
     hydrateProfileDefaultsForm(res.profile_defaults || {}, state.engine);
-    toast("已恢复出厂默认偏好（同系统随机硬件 · 字体受限 · 音频微噪声 · 按 IP 匹配语言）");
+    toast("已恢复出厂默认偏好（同系统随机硬件 · 字体受限 · 高敏风控无噪声 · 按 IP 匹配语言）");
   } catch (err) {
     toast(err.message, true);
   } finally {
@@ -959,7 +984,7 @@ $("pdResetBtn")?.addEventListener("click", async () => {
   }
 });
 
-function syncWidevineUi(st) {
+function syncWidevineUi(st, migratedNotice = false) {
   const modeEl = $("sWidevineMode");
   const pathRow = $("sWidevinePathRow");
   const statusEl = $("sWidevineStatus");
@@ -992,7 +1017,13 @@ function syncWidevineUi(st) {
     return;
   }
   if (!st || mode === "off") {
-    if (mode === "off") setStatus("当前状态：已关闭（推荐，避免风控检测）", "", "");
+    if (mode === "off") {
+      if (migratedNotice) {
+        setStatus("当前状态：已随新版本自动切换为关闭（避免触发风控检测）；如需播放 DRM 视频可随时切回「自动复用本机」", "", "var(--accent, #0f766e)");
+      } else {
+        setStatus("当前状态：已关闭（推荐，避免风控检测）", "", "");
+      }
+    }
     return;
   }
   if (st.mode && mode !== st.mode) {
@@ -1094,7 +1125,7 @@ $("saveSettings").onclick = async () => {
     })});
     if (saved) {
       settingsCache = saved;
-      if (saved.widevine_status) syncWidevineUi(saved.widevine_status);
+      if (saved.widevine_status) syncWidevineUi(saved.widevine_status, Boolean(saved.widevine_auto_migrated_notice));
       syncProxyRelayStatusUi(saved.system_proxy_url || null);
     }
     const directProbeOn = $("sDirectIpProbe") ? $("sDirectIpProbe").value === "true" : true;

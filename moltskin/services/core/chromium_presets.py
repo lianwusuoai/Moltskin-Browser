@@ -1114,6 +1114,7 @@ def generate_chromium_preset(
     proxy_exit_ip: str = "",
     exclude_signatures: Iterable[str] | Mapping[str, int] | None = None,
     min_window_size: str = "",
+    noise_mode: str = "stealth",
 ) -> dict[str, Any]:
     """Generate a complete, spec-verified Chromium fingerprint bundle.
 
@@ -1121,7 +1122,18 @@ def generate_chromium_preset(
     ``{signature: count}`` mapping), draws **without replacement** weighted by
     real-world market share until every unique hardware combination is exhausted,
     then falls back to the least-used tier and sets ``hardware_pool_exhausted=True``.
+
+    ``noise_mode`` selects the Canvas/Audio perturbation tier:
+    - ``"stealth"`` (default): leaves Canvas and Audio noise off so high-sensitivity
+      anti-fraud detectors (FingerprintJS Pro, payment/ad risk engines) stay at
+      near-zero ML anomaly scores.
+    - ``"isolation"``: enables deterministic Canvas + Audio perturbation for
+      multi-account same-host hash decorrelation.
     """
+    norm_noise_mode = str(noise_mode or "stealth").strip().lower()
+    if norm_noise_mode not in ("stealth", "isolation"):
+        raise ValueError(f"不支持的噪声档位：{noise_mode}")
+    enable_noise = norm_noise_mode == "isolation"
     target_os = resolve_os_family(os_family)
     host_os = host_platform.family
     cross_os = bool(host_os in ("macos", "windows", "linux") and target_os != host_os)
@@ -1232,6 +1244,8 @@ def generate_chromium_preset(
     elif cross_os:
         fidelity_note = (
             "跨系统兼容模拟（已启用平台字体白名单、WebGL 参数与扩展画像及亚像素防关联微扰，高风控平台优先推荐同系统原生画像）"
+            if enable_noise
+            else "跨系统兼容模拟（已启用平台字体白名单与 WebGL 参数/扩展画像，高敏风控模式关闭像素与音频噪声；高风控平台优先推荐同系统原生画像）"
         )
     else:
         fidelity_note = (
@@ -1249,6 +1263,7 @@ def generate_chromium_preset(
         "hardware_pool_size": pool_size,
         "hardware_pool_exhausted": pool_exhausted,
         "hardware_collision": collision,
+        "noise_mode": norm_noise_mode,
         "chromium_platform": chosen_platform,
         "chromium_user_agent": ua,
         "chromium_webgl": chosen_webgl,
@@ -1258,8 +1273,8 @@ def generate_chromium_preset(
         "browser_timezone": browser_timezone,
         "chromium_hardware_concurrency": concurrency,
         "chromium_device_memory": memory,
-        "chromium_canvas_noise": True,
-        "chromium_audio_noise": True,
+        "chromium_canvas_noise": enable_noise,
+        "chromium_audio_noise": enable_noise,
         "geolocation": "auto",
         "webrtc_policy": "proxy",
     }

@@ -402,3 +402,65 @@ def test_native_widevine_cdm_registration_and_create_media_keys(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_widevine_upgrade_migration_flips_legacy_auto_once_and_respects_custom_and_optin(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "moltskin.db")
+    monkeypatch.setattr(config, "PROFILES_DIR", tmp_path / "profiles")
+    monkeypatch.setattr(config, "RUN_DIR", tmp_path / "run")
+    monkeypatch.setattr(config, "LOG_DIR", tmp_path / "logs")
+    monkeypatch.setattr(config, "SELFTEST_DIR", tmp_path / "selftest")
+    monkeypatch.setattr(config, "TOKEN_PATH", tmp_path / "api.token")
+    monkeypatch.delenv("MOLTSKIN_WIDEVINE_CDM_PATH", raising=False)
+
+    # 1. Simulate a pre-v1.0.19 database where 'auto' was persisted without the migration marker
+    db.init_db()
+    with db.session() as conn:
+        conn.execute("DELETE FROM settings WHERE key = '_migration_widevine_default_off_v1'")
+        conn.execute("DELETE FROM settings WHERE key = 'widevine_auto_migrated_notice'")
+        conn.execute(
+            "INSERT OR REPLACE INTO settings(key, value) VALUES ('widevine_cdm_mode', ?)",
+            (json.dumps("auto"),),
+        )
+
+    # Running init_db() performs the one-time migration auto -> off and sets notice
+    db.init_db()
+    token = get_token()
+    with TestClient(main.app, headers={"Authorization": f"Bearer {token}"}) as client:
+        s1 = client.get("/api/v1/settings").raise_for_status().json()["data"]
+        assert s1["widevine_cdm_mode"] == "off"
+        assert s1["widevine_auto_migrated_notice"] is True
+        assert "_migration_widevine_default_off_v1" not in s1
+
+        # 2. User explicitly opts back into 'auto' after upgrade -> clears notice and survives restarts
+        s2 = client.put("/api/v1/settings", json={"widevine_cdm_mode": "auto"}).raise_for_status().json()["data"]
+        assert s2["widevine_cdm_mode"] == "auto"
+        assert s2["widevine_auto_migrated_notice"] is False
+
+    db.init_db()
+    with TestClient(main.app, headers={"Authorization": f"Bearer {token}"}) as client:
+        s3 = client.get("/api/v1/settings").raise_for_status().json()["data"]
+        assert s3["widevine_cdm_mode"] == "auto"
+        assert s3["widevine_auto_migrated_notice"] is False
+
+    # 3. Legacy 'custom' mode is never overwritten during migration
+    custom_dir = _make_fake_cdm_dir(tmp_path / "custom_cdm")
+    with db.session() as conn:
+        conn.execute("DELETE FROM settings WHERE key = '_migration_widevine_default_off_v1'")
+        conn.execute("DELETE FROM settings WHERE key = 'widevine_auto_migrated_notice'")
+        conn.execute(
+            "INSERT OR REPLACE INTO settings(key, value) VALUES ('widevine_cdm_mode', ?)",
+            (json.dumps("custom"),),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO settings(key, value) VALUES ('widevine_cdm_path', ?)",
+            (json.dumps(str(custom_dir)),),
+        )
+    db.init_db()
+    with TestClient(main.app, headers={"Authorization": f"Bearer {token}"}) as client:
+        s4 = client.get("/api/v1/settings").raise_for_status().json()["data"]
+        assert s4["widevine_cdm_mode"] == "custom"
+        assert s4["widevine_auto_migrated_notice"] is False

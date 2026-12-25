@@ -159,6 +159,16 @@
               <select class="select" id="fWebglDebugInfo" aria-describedby="fWebglHint"><option value="standard">标准</option><option value="blocked">限制读取</option></select>
               <span class="hint" id="fWebglHint"></span>
             </div>
+            <div class="field full" id="fNoiseTierRow">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                <label style="margin:0">指纹噪声档位</label>
+                <div class="cx-seg" id="fNoiseTierBar" role="group" aria-label="指纹噪声档位">
+                  <button type="button" class="cx-seg-btn active" data-noise-tier="stealth">高敏风控（推荐 · 无噪声）</button>
+                  <button type="button" class="cx-seg-btn" data-noise-tier="isolation">多号强隔离（开噪声）</button>
+                </div>
+              </div>
+              <span class="hint" id="fNoiseTierHint">高敏风控保持原生 Canvas/Audio 渲染，可避开 FingerprintJS Pro / 支付 / 广告风控的 ML 噪声评分；多号强隔离会为同机多号叠加像素与音频微扰防哈希关联。</span>
+            </div>
             <label class="editor-switch"><span>Canvas 与 WebGL 像素噪声</span><input type="checkbox" id="fCanvasNoise" role="switch" aria-describedby="fCanvasNoiseHint"></label>
             <div class="field full hint" id="fCanvasNoiseHint"></div>
             <label class="editor-switch"><span>AudioContext 指纹噪声</span><input type="checkbox" id="fAudioNoise" role="switch" aria-describedby="fAudioNoiseHint"></label>
@@ -352,6 +362,16 @@
       <div class="field" data-engine="chromium" hidden><label for="bWebglDebugInfo">WebGL 显卡信息</label>
         <select class="select" id="bWebglDebugInfo" aria-describedby="bWebglHint"><option value="standard">标准</option><option value="blocked">限制读取</option></select>
         <span class="hint" id="bWebglHint"></span>
+      </div>
+      <div class="field full" id="bNoiseTierRow" data-engine="chromium" hidden>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <label style="margin:0">指纹噪声档位</label>
+          <div class="cx-seg" id="bNoiseTierBar" role="group" aria-label="指纹噪声档位">
+            <button type="button" class="cx-seg-btn active" data-noise-tier="stealth">高敏风控（推荐 · 无噪声）</button>
+            <button type="button" class="cx-seg-btn" data-noise-tier="isolation">多号强隔离（开噪声）</button>
+          </div>
+        </div>
+        <span class="hint" id="bNoiseTierHint">高敏风控保持原生 Canvas/Audio 渲染，可避开 FingerprintJS Pro / 支付 / 广告风控的 ML 噪声评分；多号强隔离会为同机多号叠加像素与音频微扰防哈希关联。</span>
       </div>
       <label class="editor-switch" data-engine="chromium" hidden><span>Canvas 与 WebGL 像素噪声</span><input type="checkbox" id="bCanvasNoise" role="switch" aria-describedby="bCanvasNoiseHint"></label>
       <div class="field full hint" id="bCanvasNoiseHint" data-engine="chromium" hidden></div>

@@ -1272,6 +1272,16 @@ table.grid { width: 100%; min-width: 1000px; border-collapse: separate; border-s
 }
 .proxy-check-pill.ok { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
 .proxy-check-pill.err { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+.proxy-ip-usage {
+  display: inline-flex; align-items: center; gap: 5px; margin-top: 6px;
+  padding: 3px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 500; line-height: 1.4;
+}
+.proxy-ip-usage.fresh {
+  background: #d1fae5; color: #065f46; border: 1px solid #6ee7b7;
+}
+.proxy-ip-usage.dup {
+  background: #fef3c7; color: #92400e; border: 1px solid #fcd34d;
+}
 #quickProxyMask [hidden], #profileNetwork [hidden] { display: none !important; }
 .stack { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .stack .sub { color: var(--dim); font-size: 11px; }

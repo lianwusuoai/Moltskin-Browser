@@ -307,7 +307,8 @@ $("proxyForm").addEventListener("submit", async (e) => {
     await refreshProxies();
     try {
       const r = await api(`/proxies/${created.id}/check`, { method: "POST" });
-      toast(r.status === "ok" ? `可用：${r.exit_ip} (${r.latency_ms}ms)` : `不可用：${r.error || r.status}`, r.status !== "ok");
+      const dupNote = exitIpUsageToastNote(r?.exit_ip_usage);
+      toast(r.status === "ok" ? `可用：${r.exit_ip} (${r.latency_ms}ms)${dupNote}` : `不可用：${r.error || r.status}`, r.status !== "ok");
     } catch (err) { toast(err.message, true); }
     await refreshProxies();
   } catch (err) { toast(err.message, true); }
@@ -320,7 +321,8 @@ $("proxyRows").addEventListener("click", async (e) => {
     check.disabled = true; check.textContent = "检测中…";
     try {
       const r = await api(`/proxies/${check.dataset.check}/check`, { method: "POST" });
-      toast(r.status === "ok" ? `可用：${r.exit_ip} (${r.latency_ms}ms)` : `不可用：${r.error || r.status}`, r.status !== "ok");
+      const dupNote = exitIpUsageToastNote(r?.exit_ip_usage);
+      toast(r.status === "ok" ? `可用：${r.exit_ip} (${r.latency_ms}ms)${dupNote}` : `不可用：${r.error || r.status}`, r.status !== "ok");
     } catch (err) { toast(err.message, true); }
     finally { await refreshProxies(); }
   }
@@ -380,6 +382,46 @@ function formatProbeSummary(res, isDirect = false) {
     : "";
   const relayTag = !isDirect && res.via_system_proxy ? " · 经系统代理中转" : "";
   return `✓ ${isDirect ? "本机出口" : "代理可用"}：${res.exit_ip}${loc ? " · " + loc : ""}${tz}${ms}${pur}${relayTag}`;
+}
+
+function exitIpUsageToastNote(usage) {
+  if (!usage || !usage.profile_count) return "";
+  return ` · ⚠ 该出口 IP 已被 ${usage.profile_count} 个环境使用`;
+}
+
+function renderProbeResult(el, res, isDirect = false) {
+  if (!el) return;
+  const ok = Boolean(res && (isDirect ? res.exit_ip : (res.status === "ok" || res.status === "slow")));
+  el.hidden = false;
+  el.className = "proxy-check-pill " + (ok ? "ok" : "err");
+  el.textContent = "";
+  const line = document.createElement("div");
+  line.textContent = formatProbeSummary(res, isDirect);
+  el.appendChild(line);
+  const usage = !isDirect && ok ? res?.exit_ip_usage : null;
+  if (!usage) return;
+  const badge = document.createElement("div");
+  const count = Number(usage.profile_count || 0);
+  if (count > 0) {
+    badge.className = "proxy-ip-usage dup";
+    const names = (usage.profiles || []).map((p) => p?.name).filter(Boolean);
+    const preview = names.slice(0, 3).join("、");
+    const more = count > 3 ? ` 等 ${count} 个` : "";
+    badge.textContent = preview
+      ? `⚠ 该出口 IP 已被 ${count} 个环境使用：${preview}${more}`
+      : `⚠ 该出口 IP 已被 ${count} 个环境使用`;
+    if (names.length) badge.title = names.join("、");
+  } else if (usage.used_by_self) {
+    badge.className = "proxy-ip-usage fresh";
+    badge.textContent = "✓ 仅当前环境正在使用此出口 IP，无其他环境共用";
+  } else if (Number(usage.proxy_count || 0) > 0) {
+    badge.className = "proxy-ip-usage fresh";
+    badge.textContent = `✓ 暂无环境使用此出口 IP（代理池已有 ${usage.proxy_count} 条同出口记录）`;
+  } else {
+    badge.className = "proxy-ip-usage fresh";
+    badge.textContent = "✓ 该出口 IP 尚未在本软件中使用过";
+  }
+  el.appendChild(badge);
 }
 
 function renderDirectIpHints() {
@@ -564,11 +606,11 @@ $("fTestCustomProxyBtn").onclick = async (e) => {
         username: $("fCustomUser").value.trim() || null,
         password: $("fCustomPass").value || null,
         channel: $("fProxyChannel").value,
+        exclude_profile_id: state.editingId || null,
       }),
     });
     const ok = res.status === "ok" || res.status === "slow";
-    pill.className = "proxy-check-pill " + (ok ? "ok" : "err");
-    pill.textContent = formatProbeSummary(res, false);
+    renderProbeResult(pill, res, false);
     if (ok && res.timezone && !$("fBrowserTimezone").value) $("fBrowserTimezone").value = res.timezone;
     if (ok && res.locale && !$("fBrowserLanguage").value && [...$("fBrowserLanguage").options].some(o => o.value === res.locale)) {
       $("fBrowserLanguage").value = res.locale;
@@ -654,8 +696,7 @@ if ($("pTestInlineBtn")) {
         }),
       });
       const ok = res.status === "ok" || res.status === "slow";
-      pill.className = "proxy-check-pill " + (ok ? "ok" : "err");
-      pill.textContent = formatProbeSummary(res, false);
+      renderProbeResult(pill, res, false);
       if (ok && res.country && !$("pName").value.trim()) {
         $("pName").value = `${countryNameZh(res.country)} · ${res.exit_ip}`;
       }
@@ -1173,7 +1214,9 @@ $("qpTestBtn").onclick = async () => {
     let res;
     if (source === "pool") {
       const pid = $("qpPoolSelect").value;
-      res = await api(`/proxies/${pid}/check?channel=${encodeURIComponent(channel)}`, { method: "POST" });
+      const qs = new URLSearchParams({ channel });
+      if (quickProxyProfileId) qs.set("exclude_profile_id", quickProxyProfileId);
+      res = await api(`/proxies/${pid}/check?${qs.toString()}`, { method: "POST" });
       await refreshProxies();
       await refresh({ silent: true });
     } else {
@@ -1193,12 +1236,11 @@ $("qpTestBtn").onclick = async () => {
           username: $("qpUser").value.trim() || null,
           password: $("qpPass").value || null,
           channel,
+          exclude_profile_id: quickProxyProfileId || null,
         }),
       });
     }
-    const ok = res.status === "ok" || res.status === "slow";
-    status.className = "proxy-check-pill " + (ok ? "ok" : "err");
-    status.textContent = formatProbeSummary(res, false);
+    renderProbeResult(status, res, false);
   } catch (err) {
     status.className = "proxy-check-pill err";
     status.textContent = err.message;
@@ -1253,7 +1295,8 @@ $("qpConfirmBtn").onclick = async () => {
     await refresh();
     if (res?.check) {
       const ok = res.check.status === "ok" || res.check.status === "slow";
-      toast(ok ? `代理已生效：${res.check.exit_ip} (${countryNameZh(res.check.country)})` : `代理已绑定，但检测未通过：${res.check.error || res.check.status}`, !ok);
+      const dupNote = ok ? exitIpUsageToastNote(res.check.exit_ip_usage) : "";
+      toast(ok ? `代理已生效：${res.check.exit_ip} (${countryNameZh(res.check.country)})${dupNote}` : `代理已绑定，但检测未通过：${res.check.error || res.check.status}`, !ok);
     } else {
       toast(body.mode === "direct" || !body.proxy_id ? "已切换为直连模式（跟随本机 IP）" : "代理已更新");
     }

@@ -319,7 +319,7 @@ DEFAULTS = {
         "block_images": False,
         "chromium_mute_audio": False,
         "chromium_canvas_noise": False,
-        "chromium_audio_noise": True,
+        "chromium_audio_noise": False,
         "show_bookmark_bar": True,
     },
 }

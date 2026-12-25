@@ -53,14 +53,26 @@ def test_chromium_preset_generator_consistency_across_os_families(api):
             avail_w, avail_h = map(int, avail.split("x"))
             assert win_w <= avail_w
             assert win_h <= avail_h
-            assert preset["chromium_canvas_noise"] is True
-            assert preset["chromium_audio_noise"] is True
+            assert preset["noise_mode"] == "stealth"
+            assert preset["chromium_canvas_noise"] is False
+            assert preset["chromium_audio_noise"] is False
             assert preset["geolocation"] == "auto"
             assert preset["webrtc_policy"] == "proxy"
             # Without a bound proxy's IP geo, preset leaves language & timezone empty
             # ("auto-match IP") instead of rolling a random unrelated region (Issue #14).
             assert preset["browser_language"] == ""
             assert preset["browser_timezone"] == ""
+
+    # Isolation tier explicitly enables deterministic Canvas + Audio noise.
+    iso_resp = api.post(
+        "/api/v1/chromium/fingerprint-preset",
+        json={"os_family": "macos", "seed": 7, "noise_mode": "isolation"},
+    )
+    assert iso_resp.status_code == 200, iso_resp.text
+    iso_preset = iso_resp.json()["data"]
+    assert iso_preset["noise_mode"] == "isolation"
+    assert iso_preset["chromium_canvas_noise"] is True
+    assert iso_preset["chromium_audio_noise"] is True
 
     # When bound to a proxy with known country/timezone, one-click preset aligns to it.
     proxy_resp = api.post(

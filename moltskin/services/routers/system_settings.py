@@ -172,6 +172,11 @@ def _profile_export(ids: list[str] | None = None):
                 "chromium_webgl": row["chromium_webgl"],
                 "chromium_canvas_noise": bool(row["chromium_canvas_noise"]),
                 "chromium_audio_noise": bool(row["chromium_audio_noise"]),
+                "chromium_speech_factory_only": (
+                    bool(row["chromium_speech_factory_only"])
+                    if "chromium_speech_factory_only" in row.keys()
+                    else False
+                ),
                 "startup_page": row["startup_page"],
                 "startup_urls": json.loads(row["startup_urls"] or "[]"),
                 "block_images": bool(row["block_images"]),
@@ -323,9 +328,9 @@ def _store_import_profile(item: Any) -> str:
                 "geolocation, geolocation_latitude, geolocation_longitude, geolocation_accuracy, webrtc_policy, "
                 "startup_page, startup_urls, block_images, chromium_js_heap_mb, chromium_mute_audio, chromium_renderer_limit, "
                 "chromium_hardware_concurrency, chromium_device_memory, "
-                "browser_language, browser_timezone, browser_window_size, chromium_screen, chromium_platform, chromium_webgl, chromium_canvas_noise, chromium_audio_noise, chromium_user_agent, "
+                "browser_language, browser_timezone, browser_window_size, chromium_screen, chromium_platform, chromium_webgl, chromium_canvas_noise, chromium_audio_noise, chromium_speech_factory_only, chromium_user_agent, "
                 "preview_platform, preview_platform_version, preview_architecture, canvas_readback, webgl_debug_info, hardware_reporting, badge_text, badge_color) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     profile_id,
                     name,
@@ -364,6 +369,7 @@ def _store_import_profile(item: Any) -> str:
                     item.chromium_webgl,
                     int(item.chromium_canvas_noise),
                     int(item.chromium_audio_noise),
+                    int(item.chromium_speech_factory_only),
                     item.chromium_user_agent,
                     item.preview_platform,
                     item.preview_platform_version,
@@ -545,7 +551,9 @@ def get_settings():
     data = {
         row["key"]: json.loads(row["value"])
         for row in rows
-        if row["key"] != side_agent.SETTING_API_KEY and not row["key"].startswith("agent_")
+        if row["key"] != side_agent.SETTING_API_KEY
+        and not row["key"].startswith("agent_")
+        and not row["key"].startswith("_migration_")
     }
     data.setdefault("background_resident", True)
     data.setdefault("quit_on_last_window_close", True)
@@ -554,6 +562,7 @@ def get_settings():
     data["system_proxy_url"] = proxy_settings.redact_proxy_url(proxy_checker._system_proxy_url())
     data.setdefault("widevine_cdm_mode", "off")
     data.setdefault("widevine_cdm_path", "")
+    data.setdefault("widevine_auto_migrated_notice", False)
     data.setdefault("ui_mode", "light")
     data.setdefault("social_notify_desktop", True)
     data.setdefault("social_notify_on_success", False)
@@ -668,7 +677,9 @@ def put_settings(payload: dict[str, Any]):
             elif key == "ui_mode":
                 value = "dark" if str(value or "").strip().lower() == "dark" else "light"
             db.set_setting(key, value)
-            if key == "background_resident":
+            if key == "widevine_cdm_mode":
+                db.set_setting("widevine_auto_migrated_notice", False)
+            elif key == "background_resident":
                 _sync_background_resident_flag(bool(value))
             elif key == "ui_mode":
                 _sync_panel_ui_mode(str(value))

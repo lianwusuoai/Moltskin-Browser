@@ -52,6 +52,7 @@ def settings() -> dict:
         "chromium_webgl": next(p for p in config.CHROMIUM_WEBGL_PRESETS if "Direct3D11" in p),
         "chromium_canvas_noise": True,
         "chromium_audio_noise": True,
+        "chromium_speech_factory_only": True,
         "badge_text": "DANE TYLER",
         "badge_color": "1e6f63",
     }
@@ -139,6 +140,7 @@ def test_profile_migration_adds_current_columns_and_upgrades_checks(api):
     with db.session() as conn:
         for column in ("chromium_screen", "chromium_platform", "chromium_webgl",
                        "chromium_canvas_noise", "chromium_audio_noise",
+                       "chromium_speech_factory_only",
                        "chromium_hardware_concurrency", "chromium_device_memory",
                        "geolocation_latitude", "geolocation_longitude", "geolocation_accuracy",
                        "webrtc_policy", "startup_urls"):
@@ -149,6 +151,7 @@ def test_profile_migration_adds_current_columns_and_upgrades_checks(api):
         proxy_columns = {row["name"] for row in conn.execute("PRAGMA table_info(proxies)")}
     assert {"chromium_screen", "chromium_platform", "chromium_webgl",
             "chromium_canvas_noise", "chromium_audio_noise",
+            "chromium_speech_factory_only",
             "chromium_hardware_concurrency", "chromium_device_memory",
             "geolocation_latitude", "geolocation_longitude", "geolocation_accuracy",
             "webrtc_policy", "startup_urls"} <= columns

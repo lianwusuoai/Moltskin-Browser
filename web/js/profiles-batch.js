@@ -43,7 +43,7 @@ async function openBatchModal() {
     block_images: Boolean(pd.block_images),
     chromium_mute_audio: Boolean(pd.chromium_mute_audio),
     chromium_canvas_noise: Boolean(pd.chromium_canvas_noise),
-    chromium_audio_noise: pd.chromium_audio_noise !== undefined ? Boolean(pd.chromium_audio_noise) : true,
+    chromium_audio_noise: Boolean(pd.chromium_audio_noise),
   };
   $("bCount").value = 5;
   $("bPrefix").value = "";
@@ -122,6 +122,7 @@ $("confirmBatch").onclick = async () => {
       let rowHwExhausted = false;
       let rowHwCollision = false;
       if (autoChromium) {
+        const batchNoiseMode = ($("bCanvasNoise")?.checked || $("bAudioNoise")?.checked) ? "isolation" : "stealth";
         const preset = await api("/chromium/fingerprint-preset", {
           method: "POST",
           body: JSON.stringify({
@@ -131,6 +132,7 @@ $("confirmBatch").onclick = async () => {
             exclude_signatures: batchUsedSignatures,
             avoid_existing: true,
             min_window_size: base.browser_window_size || "",
+            noise_mode: batchNoiseMode,
           }),
         });
         rowHwSig = preset.hardware_signature || "";
