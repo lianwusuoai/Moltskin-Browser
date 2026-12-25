@@ -389,12 +389,14 @@ def test_bitbrowser_and_adspower_json_and_base64_cookie_migration(api):
     assert commit_res["cookies_imported"] == 1
     assert commit_res["proxies_created"] == 1
 
-    # Verify cookies & UA & OS persisted cleanly on disk
+    # Verify cookies & OS persisted cleanly on disk; stale imported UA defaults to
+    # empty ("follow current kernel") unless keep_imported_ua=True (Issue #108).
     p1_id = commit_res["created_profiles"][0]["id"]
     with db.session() as conn:
         p1 = conn.execute("SELECT * FROM profiles WHERE id=?", (p1_id,)).fetchone()
-    assert "Chrome/135.0.0.0" in p1["chromium_user_agent"]
+    assert p1["chromium_user_agent"] == ""
     assert p1["chromium_platform"].startswith("windows:")
+    assert prev_data["summary"]["ignored_ua_rows"] == 1
     loaded_cookies = cookie_store.read_cookies(Path(p1["user_data_dir"]), engine="chromium")
     assert any(c["name"] == "auth_token" and c["value"] == "tok_bit_01" for c in loaded_cookies)
 
@@ -851,3 +853,64 @@ def test_legacy_db_without_external_id_migrates_cleanly_on_init_db(data_dir):
         idx_names = {r[1] for r in raw.execute("PRAGMA index_list(profiles)").fetchall()}
     assert "external_id" in cols_after
     assert "idx_profiles_external_id" in idx_names
+
+
+def test_issue_107_adspower_external_id_prefers_id_over_acc_id(api):
+    """Issue #107: when both acc_id (numeric) and id (k... dir key) exist, external_id must map to id."""
+    ads_txt = (
+        "acc_id=1001\n"
+        "id=k17abc99\n"
+        "name=Ads-Shop-01\n"
+        "ua=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36\n"
+        "\n"
+        "acc_id=1002\n"
+        "id=k17def88\n"
+        "name=Ads-Shop-02\n"
+        "ua=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36\n"
+    )
+    prev = api.post(
+        "/api/v1/import/table/preview",
+        json={"filename": "adspower.txt", "pasted_text": ads_txt},
+    ).raise_for_status().json()["data"]
+
+    id_col = next(c["index"] for c in prev["columns"] if c["header"].lower() == "id")
+    assert prev["mapping"]["external_id"] == id_col
+    assert [r["external_id"] for r in prev["rows"]] == ["k17abc99", "k17def88"]
+    # Also verify Issue #108: os_family is still inferred from raw UA even though stale UA is ignored by default
+    assert [r["os_family"] for r in prev["rows"]] == ["macos", "windows"]
+    assert prev["summary"]["ignored_ua_rows"] == 2
+
+    # When only acc_id exists (no id/user_id column), acc_id still serves as fallback
+    fallback_csv = "acc_id,name\nacc_only_1,Fallback-Env\n"
+    fb = api.post("/api/v1/import/table/preview", json={"pasted_text": fallback_csv}).raise_for_status().json()["data"]
+    assert fb["rows"][0]["external_id"] == "acc_only_1"
+
+
+def test_issue_108_table_import_ignores_stale_ua_by_default_and_supports_opt_in(api):
+    """Issue #108: default import leaves chromium_user_agent empty (follows kernel); keep_imported_ua=True preserves it."""
+    stale_ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+    csv_text = f"id,name,ua\nk_ua_1,Auto-UA-Env,\"{stale_ua}\"\n"
+
+    # Default (keep_imported_ua=False): UA cleared to follow live kernel, OS still inferred as macos
+    res_default = api.post(
+        "/api/v1/import/table/commit",
+        json={"pasted_text": csv_text},
+    ).raise_for_status().json()["data"]
+    assert res_default["created"] == 1
+    p_def_id = res_default["created_profiles"][0]["id"]
+    with db.session() as conn:
+        p_def = conn.execute("SELECT chromium_user_agent, chromium_platform FROM profiles WHERE id=?", (p_def_id,)).fetchone()
+    assert p_def["chromium_user_agent"] == ""
+    assert p_def["chromium_platform"].startswith("macos:")
+
+    # Opt-in (keep_imported_ua=True): preserves explicit imported UA
+    csv_optin = f"id,name,ua\nk_ua_2,Keep-UA-Env,\"{stale_ua}\"\n"
+    res_keep = api.post(
+        "/api/v1/import/table/commit",
+        json={"pasted_text": csv_optin, "keep_imported_ua": True},
+    ).raise_for_status().json()["data"]
+    assert res_keep["created"] == 1
+    p_keep_id = res_keep["created_profiles"][0]["id"]
+    with db.session() as conn:
+        p_keep = conn.execute("SELECT chromium_user_agent FROM profiles WHERE id=?", (p_keep_id,)).fetchone()
+    assert p_keep["chromium_user_agent"] == stale_ua

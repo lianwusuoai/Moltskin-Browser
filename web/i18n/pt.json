@@ -5573,7 +5573,13 @@
     "连通测试与本地缓存": "Connection Test & Local Cache",
     "测试翻译": "Test Translate",
     "清空缓存": "Clear Cache",
-    "本地已缓存 0 条译文": "0 cached translations locally"
+    "本地已缓存 0 条译文": "0 cached translations locally",
+    "仅播放 Netflix / Spotify 等 DRM 受保护视频时按需开启；默认关闭可避免未签名 CDM 触发风控检测及跨系统宿主信息泄露": "Ative apenas ao reproduzir vídeos com DRM (Netflix / Spotify); desativado por padrão para evitar detecção de CDM não assinado e vazamento do sistema host",
+    "关闭（推荐 · 防风控）": "Desativado (Recomendado · Furtivo)",
+    "自动复用本机（DRM 按需）": "Reutilizar local auto (DRM sob demanda)",
+    "当前状态：已关闭（推荐，避免风控检测）": "Status: Desativado (recomendado para evitar detecção)",
+    "保留表格旧 UA（默认跟随当前内核）": "Manter UA antigo da tabela (padrão segue o núcleo atual)",
+    "外部编号 / 幂等键 (id / user_id / acc_id)": "ID externo / Chave de idempotência (id / user_id / acc_id)"
   },
   "tpl": [
     [

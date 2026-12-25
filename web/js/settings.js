@@ -253,7 +253,7 @@ async function loadSettings() {
     syncProxyRelayStatusUi(s.system_proxy_url || null);
     $("sPortScan").value = String(s.port_scan_protection ?? true);
     $("sPortScanAllow").value = s.port_scan_allowlist ?? "";
-    if ($("sWidevineMode")) $("sWidevineMode").value = s.widevine_cdm_mode || "auto";
+    if ($("sWidevineMode")) $("sWidevineMode").value = s.widevine_cdm_mode || "off";
     if ($("sWidevinePath")) $("sWidevinePath").value = s.widevine_cdm_path || "";
     syncWidevineUi(s.widevine_status || null);
     $("dataDir").textContent = s.data_dir || "data/";
@@ -963,7 +963,7 @@ function syncWidevineUi(st) {
   const modeEl = $("sWidevineMode");
   const pathRow = $("sWidevinePathRow");
   const statusEl = $("sWidevineStatus");
-  const mode = (modeEl ? modeEl.value : (st && st.mode)) || "auto";
+  const mode = (modeEl ? modeEl.value : (st && st.mode)) || "off";
   if (pathRow) pathRow.style.display = mode === "custom" ? "" : "none";
   if (!statusEl) return;
   statusEl.textContent = "";
@@ -992,7 +992,7 @@ function syncWidevineUi(st) {
     return;
   }
   if (!st || mode === "off") {
-    if (mode === "off") setStatus("当前状态：已关闭", "", "");
+    if (mode === "off") setStatus("当前状态：已关闭（推荐，避免风控检测）", "", "");
     return;
   }
   if (st.mode && mode !== st.mode) {
@@ -1088,7 +1088,7 @@ $("saveSettings").onclick = async () => {
       proxy_relay_mode: $("sProxyRelayMode") ? $("sProxyRelayMode").value : "auto",
       port_scan_protection: $("sPortScan").value === "true",
       port_scan_allowlist: $("sPortScanAllow").value.trim(),
-      widevine_cdm_mode: $("sWidevineMode") ? $("sWidevineMode").value : "auto",
+      widevine_cdm_mode: $("sWidevineMode") ? $("sWidevineMode").value : "off",
       widevine_cdm_path: $("sWidevinePath") ? $("sWidevinePath").value.trim() : "",
       profile_defaults: collectProfileDefaultsForm(),
     })});

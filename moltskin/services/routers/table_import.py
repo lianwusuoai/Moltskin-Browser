@@ -80,6 +80,7 @@ async def _extract_table_payload(request: Request) -> dict[str, Any]:
             "default_group_id": str(form.get("default_group_id") or "").strip() or None,
             "sync_vault": _parse_bool(form.get("sync_vault"), True),
             "randomize_fingerprint": _parse_bool(form.get("randomize_fingerprint"), True),
+            "keep_imported_ua": _parse_bool(form.get("keep_imported_ua"), False),
             "os_family": str(form.get("os_family") or "auto").strip() or "auto",
             "backfill_missing_cookies": _parse_bool(form.get("backfill_missing_cookies"), False) or "retry_cookie_rows" in form,
             "retry_cookie_rows": _parse_json_field(form.get("retry_cookie_rows"), None),
@@ -120,6 +121,7 @@ async def _extract_table_payload(request: Request) -> dict[str, Any]:
         "default_group_id": str(body.get("default_group_id") or "").strip() or None,
         "sync_vault": _parse_bool(body.get("sync_vault"), True),
         "randomize_fingerprint": _parse_bool(body.get("randomize_fingerprint"), True),
+        "keep_imported_ua": _parse_bool(body.get("keep_imported_ua"), False),
         "os_family": str(body.get("os_family") or "auto").strip() or "auto",
         "backfill_missing_cookies": _parse_bool(body.get("backfill_missing_cookies"), False) or "retry_cookie_rows" in body,
         "retry_cookie_rows": body.get("retry_cookie_rows"),
@@ -158,6 +160,7 @@ async def preview_table_import(request: Request):
             default_platform=payload["default_platform"],
             default_modules=payload["default_modules"],
             default_group_id=payload["default_group_id"],
+            keep_imported_ua=payload["keep_imported_ua"],
         )
     except table_import.TableImportError as exc:
         raise HTTPException(422, detail={"code": "TABLE_PARSE_ERROR", "message": str(exc)}) from exc
@@ -184,6 +187,7 @@ async def commit_table_import(request: Request):
                 sync_vault=payload["sync_vault"],
                 randomize_fingerprint=payload["randomize_fingerprint"],
                 os_family=payload["os_family"],
+                keep_imported_ua=payload["keep_imported_ua"],
                 backfill_missing_cookies=payload["backfill_missing_cookies"],
                 retry_cookie_rows=payload["retry_cookie_rows"],
             )

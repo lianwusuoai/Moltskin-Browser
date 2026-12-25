@@ -330,7 +330,7 @@ def test_launcher_partial_manual_locale_and_unchecked_proxy_launch(data_dir: Pat
         captured["lang"] = kwargs.get("browser_language", "")
         return ["/bin/true"], "159.0.8154.59"
 
-    def fake_launch_env(tz: str):
+    def fake_launch_env(tz: str, **_kw):
         captured["tz"] = tz
         return {"TZ": tz} if tz else None
 

@@ -551,7 +551,7 @@ def get_settings():
     data.setdefault("direct_ip_probe_enabled", True)
     data.setdefault("proxy_relay_mode", "auto")
     data["system_proxy_url"] = proxy_settings.redact_proxy_url(proxy_checker._system_proxy_url())
-    data.setdefault("widevine_cdm_mode", "auto")
+    data.setdefault("widevine_cdm_mode", "off")
     data.setdefault("widevine_cdm_path", "")
     data.setdefault("ui_mode", "light")
     data.setdefault("social_notify_desktop", True)
@@ -565,7 +565,7 @@ def get_settings():
     except Exception:  # noqa: BLE001
         caps = frozenset()
     data["widevine_status"] = widevine.get_status(
-        mode=str(data["widevine_cdm_mode"] or "auto"),
+        mode=str(data["widevine_cdm_mode"] or "off"),
         custom_path=str(data["widevine_cdm_path"] or ""),
         capabilities=caps,
     )
@@ -649,7 +649,7 @@ def put_settings(payload: dict[str, Any]):
     if "widevine_cdm_path" in payload:
         payload["widevine_cdm_path"] = widevine.sanitize_custom_path(payload["widevine_cdm_path"])
     if "widevine_cdm_mode" in payload or "widevine_cdm_path" in payload:
-        eff_wv_mode = payload.get("widevine_cdm_mode", db.get_setting("widevine_cdm_mode", "auto"))
+        eff_wv_mode = payload.get("widevine_cdm_mode", db.get_setting("widevine_cdm_mode", "off"))
         eff_wv_path = payload.get("widevine_cdm_path", db.get_setting("widevine_cdm_path", ""))
         if eff_wv_mode == "custom" and eff_wv_path and widevine.validate_cdm_dir(eff_wv_path) is None:
             raise HTTPException(

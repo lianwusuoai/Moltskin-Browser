@@ -5573,7 +5573,13 @@
     "连通测试与本地缓存": "Connection Test & Local Cache",
     "测试翻译": "Test Translate",
     "清空缓存": "Clear Cache",
-    "本地已缓存 0 条译文": "0 cached translations locally"
+    "本地已缓存 0 条译文": "0 cached translations locally",
+    "仅播放 Netflix / Spotify 等 DRM 受保护视频时按需开启；默认关闭可避免未签名 CDM 触发风控检测及跨系统宿主信息泄露": "Aktifkan hanya saat memutar video ber-DRM (Netflix / Spotify); nonaktif secara default untuk menghindari deteksi CDM tak bertanda tangan dan kebocoran info host lintas OS",
+    "关闭（推荐 · 防风控）": "Nonaktif (Disarankan · Stealth)",
+    "自动复用本机（DRM 按需）": "Gunakan lokal otomatis (DRM sesuai kebutuhan)",
+    "当前状态：已关闭（推荐，避免风控检测）": "Status: Nonaktif (disarankan untuk menghindari deteksi)",
+    "保留表格旧 UA（默认跟随当前内核）": "Pertahankan UA lama dari tabel (default ikuti kernel)",
+    "外部编号 / 幂等键 (id / user_id / acc_id)": "ID Eksternal / Kunci Idempotensi (id / user_id / acc_id)"
   },
   "tpl": [
     [

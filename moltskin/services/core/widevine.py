@@ -3,7 +3,8 @@
 Moltskin never bundles or redistributes Google's proprietary Widevine CDM
 binaries. When the compiled Chromium kernel advertises the
 ``moltskin-widevine-cdm-path`` capability and Widevine reuse is enabled
-(default ``auto``), this module detects a locally installed browser's
+(default ``off`` for anti-detect stealth; opt-in ``auto`` / ``custom`` for DRM
+video playback), this module detects a locally installed browser's
 application-level ``WidevineCdm`` folder (never reading user profile folders,
 avoiding macOS TCC prompts), mirrors only the current host architecture into a
 single shared cache under ``DATA_DIR/widevine/<version>/``, and returns that
@@ -47,10 +48,10 @@ class WidevineInfo:
 
 
 def normalize_mode(value: Any) -> str:
-    mode = str(value or "auto").strip().lower()
+    mode = str(value or "off").strip().lower()
     if mode in VALID_MODES:
         return mode
-    return "auto"
+    return "off"
 
 
 def sanitize_custom_path(value: Any) -> str:
@@ -368,7 +369,7 @@ def sync_shared_cache(source: WidevineInfo, *, cache_root: Path | None = None) -
 
 
 def resolve_cdm_dir(
-    mode: str = "auto",
+    mode: str = "off",
     custom_path: str = "",
     *,
     cache_root: Path | None = None,
@@ -431,7 +432,7 @@ def _finalize_resolved(
 
 def get_status(
     *,
-    mode: str = "auto",
+    mode: str = "off",
     custom_path: str = "",
     capabilities: frozenset[str] | set[str] | None = None,
     cache_root: Path | None = None,

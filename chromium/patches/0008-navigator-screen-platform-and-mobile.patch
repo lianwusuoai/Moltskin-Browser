@@ -415,7 +415,7 @@ index 89ce52fd86..b1384a03b0 100644
  
  int LocalDOMWindow::screenX() const {
 diff --git a/third_party/blink/renderer/core/frame/local_frame.cc b/third_party/blink/renderer/core/frame/local_frame.cc
-index 9804aa2011..3176e3d407 100644
+index 9804aa2011..b48c700779 100644
 --- a/third_party/blink/renderer/core/frame/local_frame.cc
 +++ b/third_party/blink/renderer/core/frame/local_frame.cc
 @@ -37,6 +37,8 @@
@@ -427,13 +427,19 @@ index 9804aa2011..3176e3d407 100644
  #include "base/check_deref.h"
  #include "base/debug/crash_logging.h"
  #include "base/debug/dump_without_crashing.h"
-@@ -1933,6 +1935,11 @@ double LocalFrame::DevicePixelRatio() const {
+@@ -1933,6 +1935,17 @@ double LocalFrame::DevicePixelRatio() const {
      return 0;
    }
  
 +  if (const std::optional<MoltskinScreenMetrics> metrics =
 +          GetMoltskinScreenMetrics()) {
-+    return metrics->device_scale_factor * LayoutZoomFactor();
++    const float host_dsf =
++        page_->GetChromeClient().WindowToViewportScalar(&LocalFrameRoot(),
++                                                        1.0f);
++    const double page_zoom =
++        host_dsf > 0.0f ? static_cast<double>(LayoutZoomFactor()) / host_dsf
++                        : static_cast<double>(LayoutZoomFactor());
++    return metrics->device_scale_factor * page_zoom;
 +  }
 +
    double ratio = page_->InspectorDeviceScaleFactorOverride();

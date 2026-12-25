@@ -285,7 +285,7 @@ DEFAULTS = {
     "daily_open_limit": 20000,
     "port_scan_protection": True,
     "port_scan_allowlist": "",
-    "widevine_cdm_mode": "auto",
+    "widevine_cdm_mode": "off",
     "widevine_cdm_path": "",
     "memory_governor_enabled": True,
     "idle_hibernate_minutes": 20,

@@ -150,6 +150,10 @@ def test_prepare_launch_widevine_flag_and_capability_gate(tmp_path, monkeypatch)
     profile_dir = tmp_path / "pf_1"
     profile_dir.mkdir()
 
+    # Default mode is "off" (opt-in DRM to avoid unsigned-CDM anti-detect flags)
+    args_default, _ = chromium.prepare_launch(profile_dir, "standard", True)
+    assert not any(a.startswith("--moltskin-widevine-cdm-path=") for a in args_default)
+
     # Auto mode appends --moltskin-widevine-cdm-path pointing to DATA_DIR/widevine/<ver>
     args_auto, _ = chromium.prepare_launch(profile_dir, "standard", True, widevine_cdm_mode="auto")
     wv_args = [a for a in args_auto if a.startswith("--moltskin-widevine-cdm-path=")]
@@ -184,10 +188,15 @@ def test_settings_api_widevine_roundtrip_and_validation(api, tmp_path, monkeypat
     res = api.get("/api/v1/settings")
     assert res.status_code == 200
     data = res.json()["data"]
-    assert data["widevine_cdm_mode"] == "auto"
+    assert data["widevine_cdm_mode"] == "off"
     assert data["widevine_status"]["kernel_supported"] is True
     assert data["widevine_status"]["ready"] is False
-    assert data["widevine_status"]["reason"] == "not_found"
+    assert data["widevine_status"]["reason"] == "disabled"
+
+    # Auto mode reports not_found when no system CDM exists
+    auto_res = api.put("/api/v1/settings", json={"widevine_cdm_mode": "auto"})
+    assert auto_res.status_code == 200
+    assert auto_res.json()["data"]["widevine_status"]["reason"] == "not_found"
 
     # Invalid mode rejected
     bad_mode = api.put("/api/v1/settings", json={"widevine_cdm_mode": "invalid"})

@@ -159,6 +159,7 @@
     fd.append("reuse_proxy", $("tiReuseProxy")?.checked ? "true" : "false");
     fd.append("sync_vault", $("tiSyncVault")?.checked ? "true" : "false");
     fd.append("randomize_fingerprint", $("tiRandFp")?.checked ? "true" : "false");
+    fd.append("keep_imported_ua", $("tiKeepImportedUa")?.checked ? "true" : "false");
     const plat = $("tiDefaultPlatform")?.value || "";
     if (plat) fd.append("default_platform", plat);
     const mod = $("tiDefaultModule")?.value || "";
@@ -203,6 +204,7 @@
       if (s.proxies_to_create) pills.push(`<span class="ti-pill">新建代理 ${s.proxies_to_create}</span>`);
       if (s.proxies_to_reuse) pills.push(`<span class="ti-pill">复用代理 ${s.proxies_to_reuse}</span>`);
       if (s.cookies_rows) pills.push(`<span class="ti-pill ok">含 Cookie ${s.cookies_rows} 行</span>`);
+      if (s.ignored_ua_rows) pills.push(`<span class="ti-pill ok">旧 UA 自动跟随内核 ${s.ignored_ua_rows} 行</span>`);
       if (s.email_oauth_rows) pills.push(`<span class="ti-pill ok">OAuth2 邮箱 ${s.email_oauth_rows} 行</span>`);
       if (s.groups_to_create) pills.push(`<span class="ti-pill">自动建组 ${s.groups_to_create}</span>`);
       $("tiSummaryBar").innerHTML = pills.join("");
@@ -773,6 +775,7 @@
     if ($("tiReuseProxy")) $("tiReuseProxy").checked = true;
     if ($("tiSyncVault")) $("tiSyncVault").checked = true;
     if ($("tiRandFp")) $("tiRandFp").checked = true;
+    if ($("tiKeepImportedUa")) $("tiKeepImportedUa").checked = false;
     _populatePlatformSelect();
     if ($("tiDefaultPlatform")) $("tiDefaultPlatform").value = "";
     _populateModuleSelect();

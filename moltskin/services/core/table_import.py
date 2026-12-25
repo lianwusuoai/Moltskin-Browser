@@ -79,7 +79,7 @@ _URL_LIKE_RE = re.compile(r"^https?://", re.I)
 # Canonical import fields shown in the UI column mapper
 FIELD_SPECS: tuple[dict[str, Any], ...] = (
     {"key": "name", "label": "窗口名称", "group": "basic", "secret": False},
-    {"key": "external_id", "label": "外部编号 / 幂等键 (user_id / acc_id / serial)", "group": "basic", "secret": False},
+    {"key": "external_id", "label": "外部编号 / 幂等键 (id / user_id / acc_id)", "group": "basic", "secret": False},
     {"key": "social_platform", "label": "平台", "group": "basic", "secret": False},
     {"key": "account_username", "label": "账号 / 邮箱", "group": "account", "secret": False},
     {"key": "account_password", "label": "账号密码", "group": "account", "secret": True},
@@ -118,8 +118,8 @@ _HEADER_ALIASES: dict[str, tuple[str, ...]] = {
         "envname", "browsername", "accname", "shopname",
     ),
     "external_id": (
-        "acc_id", "accid", "user_id", "userid", "serial_number", "serialnumber", "serial",
-        "external_id", "externalid", "env_id", "envid", "browser_id", "browserid",
+        "id", "user_id", "userid", "external_id", "externalid", "env_id", "envid",
+        "browser_id", "browserid", "acc_id", "accid", "serial_number", "serialnumber", "serial",
         "外部id", "外部编号", "原平台id", "原平台编号", "环境id", "账号id", "序列号",
     ),
     "social_platform": (
@@ -1206,11 +1206,13 @@ def parse_input_table(
     return headers, data_rows, had_header
 
 
-def _build_alias_lookup() -> dict[str, str]:
-    lookup: dict[str, str] = {}
+def _build_alias_lookup() -> dict[str, tuple[str, int]]:
+    lookup: dict[str, tuple[str, int]] = {}
     for field_key, aliases in _HEADER_ALIASES.items():
-        for alias in aliases:
-            lookup[_normalize_header_token(alias)] = field_key
+        for rank, alias in enumerate(aliases):
+            tok = _normalize_header_token(alias)
+            if tok and tok not in lookup:
+                lookup[tok] = (field_key, rank)
     return lookup
 
 
@@ -1240,13 +1242,20 @@ def guess_column_mapping(headers: list[str], data_rows: list[list[str]], had_hea
     lookup = _build_alias_lookup()
 
     if had_header:
-        # Pass 1: exact normalized alias match
+        # Pass 1: exact normalized alias match (higher-priority alias wins over
+        # lower-priority aliases regardless of column order, e.g. AdsPower "id"
+        # beats numeric "acc_id" even when "acc_id" appears earlier in the file).
+        best_rank: dict[str, int] = {}
         for idx, h in enumerate(headers):
             tok = _normalize_header_token(h)
             if tok in lookup:
-                fkey = lookup[tok]
-                if mapping[fkey] is None:
+                fkey, rank = lookup[tok]
+                prev_idx = mapping[fkey]
+                if prev_idx is None or rank < best_rank[fkey]:
+                    if prev_idx is not None:
+                        used_cols.discard(prev_idx)
                     mapping[fkey] = idx
+                    best_rank[fkey] = rank
                     used_cols.add(idx)
 
         # Pass 2: fuzzy substring match for unmapped headers
@@ -1613,6 +1622,7 @@ class ParsedImportRow:
     chromium_screen: str = ""
     browser_window_size: str = ""
     user_agent: str = ""
+    ignored_imported_ua: bool = False
     warnings: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
@@ -1674,6 +1684,7 @@ def _analyze_rows(
     default_platform: str = "",
     default_modules: list[str] | None = None,
     default_group_id: str | None = None,
+    keep_imported_ua: bool = False,
 ) -> tuple[list[ParsedImportRow], dict[str, Any]]:
     with db.session() as conn:
         existing_names = {
@@ -1749,13 +1760,20 @@ def _analyze_rows(
         item.account_password = raw_pass[:512]
         item.remark = raw_remark
         item.os_family = chromium_presets.infer_os_family(raw_os_family)
+        parsed_raw_ua = ""
         if raw_user_agent:
             try:
-                item.user_agent = config.validate_chromium_user_agent(raw_user_agent)
+                parsed_raw_ua = config.validate_chromium_user_agent(raw_user_agent)
             except ValueError:
-                item.warnings.append("自定义 User-Agent 含非法字符，已忽略并改用自动指纹 UA")
-        if not item.os_family and item.user_agent:
-            item.os_family = chromium_presets.infer_os_family(item.user_agent)
+                if keep_imported_ua:
+                    item.warnings.append("自定义 User-Agent 含非法字符，已忽略并改用自动指纹 UA")
+        if not item.os_family and parsed_raw_ua:
+            item.os_family = chromium_presets.infer_os_family(parsed_raw_ua)
+        if parsed_raw_ua:
+            if keep_imported_ua:
+                item.user_agent = parsed_raw_ua
+            else:
+                item.ignored_imported_ua = True
         if raw_resolution:
             scr, win = _parse_resolution_cell(raw_resolution, item.os_family)
             item.chromium_screen = scr
@@ -1940,6 +1958,7 @@ def _analyze_rows(
         "direct_proxy_warning_rows": sum(1 for r in parsed_rows if not r.errors and not r.duplicate_external_id and r.direct_ip_warning),
         "groups_to_create": len(seen_new_groups),
         "cookies_rows": sum(1 for r in parsed_rows if not r.errors and not r.duplicate_external_id and r.cookies),
+        "ignored_ua_rows": sum(1 for r in parsed_rows if not r.errors and not r.duplicate_external_id and r.ignored_imported_ua),
         "email_oauth_rows": sum(1 for r in parsed_rows if not r.errors and not r.duplicate_external_id and r.has_email_oauth),
         "profile_limit": profile_limit,
         "current_profiles": current_count,
@@ -1967,6 +1986,7 @@ def preview_table(
     default_platform: str = "",
     default_modules: list[str] | None = None,
     default_group_id: str | None = None,
+    keep_imported_ua: bool = False,
 ) -> dict[str, Any]:
     headers, data_rows, had_header, source_hint = _parse_input_table_with_source(
         filename=filename,
@@ -1987,6 +2007,7 @@ def preview_table(
         default_platform=default_platform,
         default_modules=default_modules,
         default_group_id=default_group_id,
+        keep_imported_ua=keep_imported_ua,
     )
 
     # Mask secret-mapped column samples so raw passwords/keys don't leak back in column chips
@@ -2102,6 +2123,7 @@ def commit_table(
     sync_vault: bool = True,
     randomize_fingerprint: bool = True,
     os_family: str = "auto",
+    keep_imported_ua: bool = False,
     backfill_missing_cookies: bool = False,
     retry_cookie_rows: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -2124,6 +2146,7 @@ def commit_table(
         default_platform=default_platform,
         default_modules=default_modules,
         default_group_id=default_group_id,
+        keep_imported_ua=keep_imported_ua,
     )
 
     excluded = {int(n) for n in (excluded_rows or [])}
@@ -2400,17 +2423,14 @@ def commit_table(
                         }
                     )
                     if use_template_random:
-                        # Global template random mode: strictly preserve fixed recipe (UA left blank
-                        # on same-OS unless row/template sets it; canvas/audio noise, WebRTC, geo,
-                        # local_fonts and locale strictly follow global template defaults).
+                        # Global template random mode: leave chromium_user_agent empty by default
+                        # so profiles track the live Chromium kernel unless the user explicitly
+                        # opted to keep an imported UA (keep_imported_ua=True).
                         if item.user_agent:
                             explicit_kwargs["chromium_user_agent"] = item.user_agent
-                        elif preset.get("cross_os_simulated") and not saved_defaults.get("chromium_user_agent"):
-                            explicit_kwargs["chromium_user_agent"] = preset.get("chromium_user_agent") or ""
                     else:
-                        explicit_kwargs["chromium_user_agent"] = (
-                            item.user_agent or preset.get("chromium_user_agent") or ""
-                        )
+                        if item.user_agent:
+                            explicit_kwargs["chromium_user_agent"] = item.user_agent
                         explicit_kwargs["chromium_canvas_noise"] = bool(preset.get("chromium_canvas_noise", True))
                         explicit_kwargs["chromium_audio_noise"] = bool(preset.get("chromium_audio_noise", True))
                         # Let preset auto-enable geo/webrtc ONLY when global template left them at standard.

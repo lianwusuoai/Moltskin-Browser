@@ -48,13 +48,14 @@ index ebcbcaade9..1173aa8901 100644
  }
  
 diff --git a/third_party/blink/renderer/modules/speech/speech_synthesis.cc b/third_party/blink/renderer/modules/speech/speech_synthesis.cc
-index 6c5b40a313..5c90b45acf 100644
+index 6c5b40a313..63a9772c4c 100644
 --- a/third_party/blink/renderer/modules/speech/speech_synthesis.cc
 +++ b/third_party/blink/renderer/modules/speech/speech_synthesis.cc
-@@ -25,9 +25,15 @@
+@@ -25,9 +25,16 @@
  
  #include "third_party/blink/renderer/modules/speech/speech_synthesis.h"
  
++#include "third_party/blink/public/common/moltskin_brand.h"
 +#include "third_party/blink/public/common/moltskin_platform.h"
 +
 +#include <optional>
@@ -67,7 +68,7 @@ index 6c5b40a313..5c90b45acf 100644
  #include "third_party/blink/public/common/thread_safe_browser_interface_broker_proxy.h"
  #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
  #include "third_party/blink/public/platform/platform.h"
-@@ -47,6 +53,277 @@
+@@ -47,6 +54,277 @@
  
  namespace blink {
  
@@ -345,7 +346,7 @@ index 6c5b40a313..5c90b45acf 100644
  const char SpeechSynthesis::kSupplementName[] = "SpeechSynthesis";
  
  
-@@ -82,8 +359,145 @@ SpeechSynthesis::SpeechSynthesis(LocalDOMWindow& window)
+@@ -82,8 +360,203 @@ SpeechSynthesis::SpeechSynthesis(LocalDOMWindow& window)
        receiver_(this, &window),
        mojom_synthesis_(&window) {}
  
@@ -453,6 +454,52 @@ index 6c5b40a313..5c90b45acf 100644
 +  return out;
 +}
 +
++void AppendChromeDesktopGoogleVoices(
++    Vector<mojom::blink::SpeechSynthesisVoicePtr>* out) {
++  if (!out) {
++    return;
++  }
++  for (const auto& existing : *out) {
++    if (existing && existing->name == "Google US English") {
++      return;
++    }
++  }
++  struct VoiceSpec {
++    const char* name;
++    const char* lang;
++  };
++  static constexpr VoiceSpec kChromeGoogleVoices[] = {
++      {"Google Deutsch", "de-DE"},
++      {"Google US English", "en-US"},
++      {"Google UK English Female", "en-GB"},
++      {"Google UK English Male", "en-GB"},
++      {"Google español", "es-ES"},
++      {"Google español de Estados Unidos", "es-US"},
++      {"Google français", "fr-FR"},
++      {"Google हिन्दी", "hi-IN"},
++      {"Google Bahasa Indonesia", "id-ID"},
++      {"Google italiano", "it-IT"},
++      {"Google 日本語", "ja-JP"},
++      {"Google 한국의", "ko-KR"},
++      {"Google Nederlands", "nl-NL"},
++      {"Google polski", "pl-PL"},
++      {"Google português do Brasil", "pt-BR"},
++      {"Google русский", "ru-RU"},
++      {"Google\xC2\xA0普通话（中国大陆）", "zh-CN"},
++      {"Google\xC2\xA0粤語（香港）", "zh-HK"},
++      {"Google 國語（臺灣）", "zh-TW"},
++  };
++  for (const auto& spec : kChromeGoogleVoices) {
++    auto v = mojom::blink::SpeechSynthesisVoice::New();
++    v->name = String::FromUtf8(spec.name);
++    v->voice_uri = v->name;
++    v->lang = String::FromUtf8(spec.lang);
++    v->is_local_service = false;
++    v->is_default = false;
++    out->push_back(std::move(v));
++  }
++}
++
  void SpeechSynthesis::OnSetVoiceList(
      Vector<mojom::blink::SpeechSynthesisVoicePtr> mojom_voices) {
 +  const std::optional<MoltskinPlatform> platform = GetMoltskinPlatform();
@@ -487,6 +534,18 @@ index 6c5b40a313..5c90b45acf 100644
 +    mojom_voices.clear();
 +  } else if (locale) {
 +    AlignHostDefaultVoiceToLocale(*locale, &mojom_voices);
++  }
++
++  // Real Google Chrome desktop ships 19 network Google TTS voices alongside
++  // OS local voices. Open-source Chromium omits them, which anti-fraud
++  // detectors combine with Widevine/Chrome-brand cues to classify the build
++  // as a repackaged Chromium anti-detect browser.
++  const std::string_view effective_os =
++      platform ? std::string_view(platform->platform) : kHostOs;
++  const bool is_desktop_win_or_mac =
++      effective_os == "macos" || effective_os == "windows";
++  if (GetMoltskinBrand().has_value() && is_desktop_win_or_mac) {
++    AppendChromeDesktopGoogleVoices(&mojom_voices);
 +  }
    voice_list_.clear();
    for (auto& mojom_voice : mojom_voices) {
