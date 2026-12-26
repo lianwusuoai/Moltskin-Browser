@@ -6,7 +6,7 @@ This preview runs on a dedicated Ubuntu 24.04 amd64 host with one trusted SSH op
 
 ## 首次准备服务器
 
-使用有 SSH 登录权限的普通用户，确认 `systemctl --user status` 能访问该用户的 systemd。服务器和本机使用同一版本的 Moltskin 代码。示例把仓库放在服务器的 `~/Moltskin`，把 Chromium 源码放在 `~/chromium-baseline/src`。已有构建可以直接打包。[Linux 构建步骤](../README.md#linux-x86-64-产品内核)
+使用有 SSH 登录权限的普通用户，确认 `systemctl --user status` 能访问该用户的 systemd。服务器和本机使用同一版本的 Moltskin 代码。示例把仓库放在服务器的 `~/Moltskin`，把 Chromium 源码放在 `~/chromium-baseline/src`。已有构建可以直接打包。[Linux 构建步骤](../../docs/i18n/chromium-README.zh-CN.md#linux-x86-64-产品内核)
 
 在服务器上的仓库根目录执行。已有项目虚拟环境时可以复用。
 
