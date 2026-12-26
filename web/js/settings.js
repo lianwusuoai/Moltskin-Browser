@@ -592,10 +592,12 @@ async function loadAgentSkills(silent = true) {
 
 async function installAgentSkills(targets = null) {
   try {
-    const payload = targets ? { targets } : {};
+    const payload = targets
+      ? { targets, install_mcp: true, toolset: "core" }
+      : { install_mcp: true, toolset: "core" };
     const data = await api("/agent-skills/install", { method: "POST", body: JSON.stringify(payload) });
     renderAgentSkillsList(data);
-    toast(targets ? `已安装 ${targets.join(", ")} Skill` : "已为本机外部 AI Agent 安装 moltskin-browser Skill");
+    toast(targets ? `已安装 ${targets.join(", ")} Skill 与 MCP` : "已为本机外部 AI Agent 一键安装 Skill 与 MCP 配置");
   } catch (err) {
     toast(err.message, true);
   }

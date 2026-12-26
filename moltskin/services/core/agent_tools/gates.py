@@ -11,7 +11,7 @@ from .. import config, db
 from ..agent_memory import _profile_brief, _strip_dir
 from ..agent_tools_schema import _MAX_SNAPSHOT_WINDOWS, READ_ONLY_TOOLS
 from ..secret_store import encrypt
-from .common import _PUBLISH_HINT_RE, _extract_target_profile_ids, _hook
+from .common import _extract_target_profile_ids, _hook, is_publish_or_irreversible_hint
 
 _AT_REF_RE = re.compile(r"^@e?(\d+)$")
 
@@ -61,12 +61,12 @@ def _is_high_impact_or_publish(tool_name: str, args: dict[str, Any]) -> bool:
         if str(args.get("purpose") or "") == "publish_or_submit":
             return True
         sel = str(args.get("selector") or "")
-        if _PUBLISH_HINT_RE.search(sel):
-            return True
         from ..cdp_common import lookup_snapshot_ref_hint
 
         hint = lookup_snapshot_ref_hint(sel)
-        if hint and _PUBLISH_HINT_RE.search(hint):
+        if hint and is_publish_or_irreversible_hint(f"{sel} {hint}"):
+            return True
+        if not hint and is_publish_or_irreversible_hint(sel):
             return True
     if tool_name == "run_browser_steps" and isinstance(args.get("steps"), list):
         batch_pid = str(args.get("profile_id") or "").strip()
@@ -82,12 +82,12 @@ def _is_high_impact_or_publish(tool_name: str, args: dict[str, Any]) -> bool:
                 return True
             if act == "click":
                 tgt = str(st.get("target") or st.get("selector") or "")
-                if tgt and _PUBLISH_HINT_RE.search(tgt):
-                    return True
                 from ..cdp_common import lookup_snapshot_ref_hint
 
                 hint = lookup_snapshot_ref_hint(tgt) or _lookup_agent_at_ref_hint(batch_pid, tgt)
-                if hint and _PUBLISH_HINT_RE.search(hint):
+                if hint and is_publish_or_irreversible_hint(f"{tgt} {hint}"):
+                    return True
+                if not hint and tgt and is_publish_or_irreversible_hint(tgt):
                     return True
     if tool_name == "batch_dispatch_windows" and isinstance(args.get("tasks"), list):
         from ..cdp_common import lookup_snapshot_ref_hint
@@ -98,10 +98,10 @@ def _is_high_impact_or_publish(tool_name: str, args: dict[str, Any]) -> bool:
             if str(t.get("purpose") or "") == "publish_or_submit":
                 return True
             csel = str(t.get("click_selector") or "")
-            if csel and _PUBLISH_HINT_RE.search(csel):
-                return True
             hint = lookup_snapshot_ref_hint(csel)
-            if hint and _PUBLISH_HINT_RE.search(hint):
+            if hint and is_publish_or_irreversible_hint(f"{csel} {hint}"):
+                return True
+            if not hint and csel and is_publish_or_irreversible_hint(csel):
                 return True
     return False
 

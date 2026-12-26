@@ -311,7 +311,8 @@ def run_site_action(
     #   2B: Isolated-world DOM extractor
     #   2C: Graceful generic snapshot fallback when vertical DOM selectors drift
     target_url = build_site_url(p, a, query)
-    prof_info = session.use_profile(chosen_profile, create=True, kernel=kernel, proxy=proxy)
+    allow_create = bool(proxy or kernel or not (profile or "").strip())
+    prof_info = session.use_profile(chosen_profile, create=allow_create, kernel=kernel, proxy=proxy)
 
     win_fetch_res = _try_window_fetch_path(
         session,

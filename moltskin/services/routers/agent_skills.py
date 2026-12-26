@@ -23,7 +23,7 @@ def install_agent_skills(payload: dict[str, Any] | None = None):
     targets: list[str] | None = None
     if isinstance(raw_targets, list):
         targets = [str(t).strip().lower() for t in raw_targets if str(t).strip()]
-    install_mcp = bool(body.get("install_mcp", False))
+    install_mcp = bool(body.get("install_mcp", True))
     toolset = str(body.get("toolset") or "core").strip().lower()
     try:
         res = browser_cli.install_skills(targets=targets, install_bin=True)

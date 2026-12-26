@@ -5,13 +5,30 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+from pathlib import Path
 import re
 import struct
+import threading
 import time
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import cdp
+
+_AUTOFILL_MAP_LOCK = threading.Lock()
+_AUTOFILL_LOCKS: dict[str, threading.RLock] = {}
+
+
+def _profile_autofill_lock(profile_dir: str) -> threading.RLock:
+    key = str(Path(profile_dir).resolve())
+    with _AUTOFILL_MAP_LOCK:
+        lock = _AUTOFILL_LOCKS.get(key)
+        if lock is None:
+            if len(_AUTOFILL_LOCKS) > 512:
+                _AUTOFILL_LOCKS.clear()
+            lock = threading.RLock()
+            _AUTOFILL_LOCKS[key] = lock
+        return lock
 
 SOCIAL_PLATFORMS: dict[str, dict[str, str]] = {
     "x": {
@@ -668,6 +685,38 @@ def autofill_credentials(
     requested_platform: str = "",
 ) -> dict[str, Any]:
     """Detect visible login / password / 2FA fields in isolated world and human-type them."""
+    with _profile_autofill_lock(profile_dir):
+        return _autofill_credentials_locked(
+            profile_dir,
+            username=username,
+            password=password,
+            totp_secret=totp_secret,
+            target_id=target_id,
+            submit=submit,
+            speed=speed,
+            allowed_platforms=allowed_platforms,
+            allowed_sites=allowed_sites,
+            platform_credentials=platform_credentials,
+            site_credentials=site_credentials,
+            requested_platform=requested_platform,
+        )
+
+
+def _autofill_credentials_locked(
+    profile_dir: str,
+    *,
+    username: str = "",
+    password: str = "",
+    totp_secret: str = "",
+    target_id: str = "",
+    submit: bool = False,
+    speed: float = 1.15,
+    allowed_platforms: list[str] | tuple[str, ...] | None = None,
+    allowed_sites: list[str] | tuple[str, ...] | None = None,
+    platform_credentials: dict[str, tuple[str, str, str]] | None = None,
+    site_credentials: list[dict[str, Any]] | None = None,
+    requested_platform: str = "",
+) -> dict[str, Any]:
     with cdp.CDPBrowserSession(profile_dir) as session:
         sid, target = session.attach_page(target_id)
         detected = session.eval_isolated(sid, _DETECT_AUTH_FIELDS_JS) or {}
@@ -860,6 +909,33 @@ def auto_autofill_open_tabs(
     seen_keys: set[str] | None = None,
 ) -> list[str]:
     """Non-intrusively auto-fill empty login fields across open browser tabs (strict origin/platform routing)."""
+    lock = _profile_autofill_lock(profile_dir)
+    if not lock.acquire(blocking=False):
+        return []
+    try:
+        return _auto_autofill_open_tabs_locked(
+            profile_dir,
+            username=username,
+            password=password,
+            totp_secret=totp_secret,
+            platform_credentials=platform_credentials,
+            site_credentials=site_credentials,
+            seen_keys=seen_keys,
+        )
+    finally:
+        lock.release()
+
+
+def _auto_autofill_open_tabs_locked(
+    profile_dir: str,
+    *,
+    username: str = "",
+    password: str = "",
+    totp_secret: str = "",
+    platform_credentials: dict[str, tuple[str, str, str]] | None = None,
+    site_credentials: list[dict[str, Any]] | None = None,
+    seen_keys: set[str] | None = None,
+) -> list[str]:
     plat_map = platform_credentials or {}
     site_list = site_credentials or []
     if not (username or password or totp_secret or plat_map or site_list):

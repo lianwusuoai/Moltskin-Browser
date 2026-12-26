@@ -487,11 +487,47 @@ _SNAPSHOT_JS = """
     }
     for (const el of nodes) {
       if (elements.length >= __MAX_ELEMENTS__) break;
-      const r = visibleRect(el, win, clip, offsetX, offsetY);
-      if (!r) continue;
       const tag = el.tagName.toLowerCase();
       const type = (el.getAttribute('type') || '').toLowerCase();
-      const label = clipText(getAccessibleLabel(el, rootNode).replace(/\\s+/g, ' ').trim(), 120);
+      const isFileInput = tag === 'input' && type === 'file';
+      const r = visibleRect(el, win, clip, offsetX, offsetY);
+      if (!r) {
+        if (!isFileInput) continue;
+        if (el.closest && el.closest('template, [inert], dialog:not([open])')) continue;
+        if (clip) {
+          let anc = el.parentElement;
+          let ancClippedOut = false;
+          while (anc && anc !== document.body && anc !== document.documentElement) {
+            const ar = anc.getBoundingClientRect();
+            if (ar.width > 1 && ar.height > 1) {
+              if (ar.right + offsetX <= clip.left || ar.left + offsetX >= clip.right ||
+                  ar.bottom + offsetY <= clip.top || ar.top + offsetY >= clip.bottom) {
+                ancClippedOut = true;
+              }
+              break;
+            }
+            anc = anc.parentElement;
+          }
+          if (ancClippedOut) continue;
+        }
+      }
+      let rawLabel = getAccessibleLabel(el, rootNode).replace(/\\s+/g, ' ').trim();
+      if (isFileInput) {
+        const accept = (el.getAttribute('accept') || '').trim();
+        if (!rawLabel && el.parentElement) {
+          const nearTxt = (el.parentElement.innerText || el.parentElement.textContent || '').replace(/\\s+/g, ' ').trim();
+          if (nearTxt && nearTxt.length <= 48) rawLabel = nearTxt;
+        }
+        const metaBits = [];
+        if (accept) metaBits.push(`accept=${accept.slice(0, 48)}`);
+        if (el.multiple) metaBits.push('multiple');
+        if (metaBits.length) {
+          rawLabel = rawLabel ? `${rawLabel} (${metaBits.join(', ')})` : metaBits.join(', ');
+        } else if (!rawLabel) {
+          rawLabel = 'file upload';
+        }
+      }
+      const label = clipText(rawLabel, 120);
       const localSel = cssPathInRoot(el, rootNode);
       const fullSel = prefix ? `${prefix} >>> ${localSel}` : localSel;
       const nodeId = elements.length + 1;
@@ -503,13 +539,19 @@ _SNAPSHOT_JS = """
         tag,
         role: cleanText(el.getAttribute('role') || ''),
         label,
-        rect: {
+        rect: r ? {
           x: Math.round(r.x + offsetX),
           y: Math.round(r.y + offsetY),
           width: Math.round(r.width),
           height: Math.round(r.height),
+        } : {
+          x: Math.round(offsetX),
+          y: Math.round(offsetY),
+          width: 0,
+          height: 0,
         },
       };
+      if (!r) item.hidden = true;
       if (type) item.type = type;
       const ariaDisabled = ((el.getAttribute && el.getAttribute('aria-disabled')) || '').toLowerCase() === 'true';
       if (('disabled' in el && el.disabled) || ariaDisabled) item.disabled = true;

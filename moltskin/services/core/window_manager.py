@@ -686,6 +686,39 @@ def broadcast_action(
     if not targets:
         return []
 
+    def _paste_multi_tab_aware(pdir: Path, content: str) -> dict[str, Any]:
+        try:
+            return social_accounts.paste_as_human_typing(
+                str(pdir), content, selector=selector, clear=clear, submit=submit, speed=speed
+            )
+        except cdp.CDPError as first_err:
+            if not selector or first_err.code != "ELEMENT_NOT_FOUND":
+                raise
+            pages = [
+                p
+                for p in cdp.list_pages(pdir)
+                if p.get("target_id")
+                and "/workbench/" not in str(p.get("url") or "")
+                and not str(p.get("url") or "").startswith("chrome://")
+            ]
+            last_err: Exception = first_err
+            for page in reversed(pages):
+                try:
+                    return social_accounts.paste_as_human_typing(
+                        str(pdir),
+                        content,
+                        selector=selector,
+                        clear=clear,
+                        submit=submit,
+                        target_id=str(page["target_id"]),
+                        speed=speed,
+                    )
+                except cdp.CDPError as retry_err:
+                    last_err = retry_err
+                    if retry_err.code != "ELEMENT_NOT_FOUND":
+                        raise
+            raise last_err
+
     def _worker(idx_item: tuple[int, tuple[str, Path]]) -> dict[str, Any]:
         idx, (pid, pdir) = idx_item
         try:
@@ -693,18 +726,14 @@ def broadcast_action(
                 res = cdp.navigate(pdir, url, wait_until="domcontentloaded", timeout=20.0)
                 return {"profile_id": pid, "ok": True, "url": res.get("url")}
             if action == "paste_same":
-                res = social_accounts.paste_as_human_typing(
-                    str(pdir), text, selector=selector, clear=clear, submit=submit, speed=speed
-                )
+                res = _paste_multi_tab_aware(pdir, text)
                 return {"profile_id": pid, "ok": True, "typed": res.get("length", len(text))}
             if action == "paste_unique":
                 lines = texts_per_window or []
                 chosen = lines[idx % len(lines)] if lines else ""
                 if not chosen:
                     return {"profile_id": pid, "ok": False, "error": "未分配对应文本"}
-                res = social_accounts.paste_as_human_typing(
-                    str(pdir), chosen, selector=selector, clear=clear, submit=submit, speed=speed
-                )
+                res = _paste_multi_tab_aware(pdir, chosen)
                 return {"profile_id": pid, "ok": True, "typed": res.get("length", len(chosen)), "preview": chosen[:32]}
             if action == "scroll":
                 res = cdp.scroll(pdir, delta_y=delta_y, humanize_input=True, speed=speed)

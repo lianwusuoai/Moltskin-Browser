@@ -12,8 +12,11 @@ description: Drive Moltskin Chromium browsers from Claude Code, Codex, Antigravi
 ```bash
 moltskin-browser open https://example.com   # Launch/focus Default Main Browser & open URL
 moltskin-browser status                     # Check daemon, Default Main Browser, kernels & running profiles
-moltskin-browser profiles                   # List profiles (Default Main Browser marked is_default_browser=true)
+moltskin-browser profiles                   # List profiles (#serial_number, group_name, tags, proxy_summary)
+moltskin-browser profiles --group "跨境品牌店铺"  # Filter profiles by group name or group_id (also --tag / --running)
 ```
+
+> **Binary path fallback**: If `moltskin-browser` is not yet in the current shell's `PATH` right after one-click installation, invoke `~/.local/bin/moltskin-browser` directly on macOS/Linux or `"%USERPROFILE%\.local\bin\moltskin-browser.cmd"` on Windows.
 
 ## Quick Check & Built-In 12-Platform CLI (`site`)
 
@@ -55,9 +58,16 @@ open_or_reuse_tab("https://example.com")
 log(snapshot_text())
 EOF
 
-# Isolated fingerprint / proxy window
+# Isolated fingerprint / proxy window (matches exact name, ID, #serial_number like "#7", or unique name substring;
+# fails safely with PROFILE_NOT_FOUND instead of creating an unproxied window unless --create / --proxy / --kernel is passed)
 moltskin-browser run --profile "research-us" <<'EOF'
 open_or_reuse_tab("https://example.com")
+log(snapshot_text())
+EOF
+
+# Draft-only safety lock: physically blocks clicking publish / send / checkout buttons (allows saving drafts)
+moltskin-browser run --profile "#2" --draft-only <<'EOF'
+open_or_reuse_tab("https://x.com/compose/articles")
 log(snapshot_text())
 EOF
 ```
@@ -88,7 +98,7 @@ everywhere, or call `set_input_mode("auto" | "fast" | "human")` / per-call `huma
 
 - **Shadow DOM & same-origin `<iframe>` piercing**: `snapshot_text()` automatically inspects open Shadow DOM (`[shadow]`) and visible same-origin iframes (`[iframe]`), generating `>>>` selectors that `click()` / `fill()` / `hover()` interact with natively.
 - A visible cross-origin iframe embedded directly in the top document can also expose named control refs. Use the origin shown beside the ref to identify the form. Take a fresh snapshot if the embedded document reloads.
-- **Dropdowns & File Uploads**: `select_option("@4", "Japan")` (matches option value or label); `upload("@5", "/path/to/photo.png")` (or list of paths).
+- **Dropdowns & File Uploads**: `select_option("@4", "Japan")` (matches option value or label); `upload("@5", "/path/to/photo.png")` (or list of paths — hidden `<input type="file">` controls are exposed in `snapshot_text()` with `[hidden]` so `@N` refs work directly without clicking native OS file dialogs).
 - **Blocking Dialogs (`alert`/`confirm`/`prompt`)**: `click("@6", dialog="accept", prompt_text="ok")` handles dialogs atomically without hanging (returns `dialogs` info); or `handle_dialog(accept=True)` for an already-open dialog. During click, fill, or key input an unexpected dialog is dismissed and reported as `UNEXPECTED_DIALOG`. Read the page before repeating any input.
 - **Popup Tracking (`target="_blank"`)**: `res = click("@7")` returns `res["popups"]` if clicking opened a new tab, so you can immediately `use_tab(res["popups"][0]["target_id"])`.
 - **Downloads**: `dl = wait_for_download("@8", timeout=30)` (or pass a lambda) returns `{"path", "name", "size"}`.

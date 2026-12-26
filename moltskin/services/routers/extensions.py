@@ -361,6 +361,18 @@ def toggle_app_plugin(plugin_id: str, payload: dict[str, Any], request: Request)
     return {"data": item}
 
 
+@router.post("/api/v1/plugins/{plugin_id}/enable")
+def enable_app_plugin(plugin_id: str, request: Request):
+    """Enable a Moltskin plugin at runtime (convenience alias matching CLI hints)."""
+    return toggle_app_plugin(plugin_id, {"enabled": True}, request)
+
+
+@router.post("/api/v1/plugins/{plugin_id}/disable")
+def disable_app_plugin(plugin_id: str, request: Request):
+    """Disable a Moltskin plugin at runtime."""
+    return toggle_app_plugin(plugin_id, {"enabled": False}, request)
+
+
 @router.post("/api/v1/plugins/load", status_code=201)
 def load_local_app_plugin(payload: dict[str, Any], request: Request):
     """Load and register a local plugin directory containing ``moltskin_extension.py``."""

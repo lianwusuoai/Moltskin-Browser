@@ -81,12 +81,16 @@ def list_profiles(request: Request, q: str = "", status: str = "", group_id: str
     # at /status and each page action instead of polling every running window.
     if not status_only and (not identity_only or status or sort == "status"):
         launcher.reap_stale()
+    auth_ctx = getattr(request.state, "auth", None)
     where, params = [], []
     if not include_personal:
         where.append("p.id != ?")
         params.append(default_browser.DEFAULT_BROWSER_ID)
+    else:
+        ok_def, _, _ = security.check_profile_acl(auth_ctx, [default_browser.DEFAULT_BROWSER_ID])
+        if ok_def:
+            default_browser.ensure_default_browser(create_if_missing=True)
 
-    auth_ctx = getattr(request.state, "auth", None)
     if auth_ctx is not None and not auth_ctx.is_master and "admin" not in auth_ctx.scopes and auth_ctx.profile_ids:
         where.append("p.id IN (SELECT value FROM json_each(?))")
         params.append(json.dumps(sorted(auth_ctx.profile_ids)))

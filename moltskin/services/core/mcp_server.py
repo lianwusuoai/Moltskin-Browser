@@ -431,6 +431,8 @@ def _format_compact_snapshot(profile_id: str, snap: dict[str, Any]) -> dict[str,
             kind = f"{tag}[{etype}]" if etype and etype != tag else tag
             label = str(el.get("label") or "").replace("\n", " ").strip()
             flags: list[str] = []
+            if el.get("hidden"):
+                flags.append("hidden")
             if el.get("disabled"):
                 flags.append("disabled")
             if el.get("readonly"):
@@ -553,6 +555,12 @@ def list_profiles(
         if not isinstance(item, dict):
             continue
         row = {k: item[k] for k in _PROFILE_SUMMARY_KEYS if k in item}
+        if "sort_order" in item and "sequence" not in row:
+            row["sort_order"] = item.get("sort_order", 0)
+        grp = item.get("group")
+        if isinstance(grp, dict):
+            row["group_id"] = grp.get("id") or ""
+            row["group_name"] = grp.get("name") or ""
         px = item.get("proxy")
         if isinstance(px, dict):
             row["proxy"] = {
@@ -560,6 +568,7 @@ def list_profiles(
                 "name": px.get("name"),
                 "protocol": px.get("protocol"),
                 "host": px.get("host"),
+                "exit_ip": px.get("exit_ip"),
                 "country": px.get("country"),
             }
         else:

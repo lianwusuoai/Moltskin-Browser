@@ -70,7 +70,9 @@ API_SCHEMA: dict[str, dict[str, str]] = {
         "use_default_browser(focus=False)": (
             "Select and launch the personal Default Main Browser ('个人浏览器'). Called automatically when --profile is omitted."
         ),
-        "list_profiles()": "List isolated Moltskin panel profiles (id, name, running, is_default_browser, proxy_id, kernel_version).",
+        "list_profiles(group='', tag='', running_only=False)": (
+            "List isolated Moltskin panel profiles (id, serial_number, name, running, is_default_browser, group_id, group_name, tags, proxy_id, proxy_summary, kernel_version)."
+        ),
         "create_profile(name, os_family='auto', kernel='', proxy='', proxy_id=None, group_id=None, tags=None, remark='', startup_urls=None, launch=True)": (
             "Explicitly create a new fingerprint profile in the control panel (and optionally launch & select it)."
         ),
@@ -155,6 +157,7 @@ API_SCHEMA: dict[str, dict[str, str]] = {
         "sleep(seconds)": "Pause briefly between steps.",
         "set_input_mode(mode)": "Set input mode: 'auto' (social/high-risk biometric, normal fast), 'fast', or 'human'.",
         "set_pace(enabled)": "Override randomized inter-action human pacing on/off.",
+        "set_draft_only(enabled=True)": "Enable/disable hard publish safety lock (blocks clicking publish/send/checkout targets while allowing draft saves).",
     },
 }
 
@@ -178,26 +181,244 @@ def format_api_help(topic: str = "") -> str:
     return "\n".join(lines)
 
 
-def _find_profile_by_ref(client: MoltskinClient, needle: str) -> dict[str, Any] | None:
-    """Paginated lookup of a profile by exact ID, exact name, or case-insensitive name."""
+_SERIAL_REF_RE = re.compile(r"^#(\d+)$")
+
+_PERSONAL_BROWSER_ALIASES = frozenset(
+    {
+        "个人浏览器",
+        "个人主浏览器",
+        "主浏览器",
+        "默认浏览器",
+        "我的主浏览器",
+        "personal browser",
+        "default browser",
+    }
+)
+
+_CLI_PUBLISH_HINT_RE = re.compile(
+    r"(post|tweet|publish|submit|reply|send|share|confirm|delete|remove|"
+    r"checkout|place\s*order|pay\s*now|"
+    r"发布|发帖|推文|发送|提交|确认发布|删除|群发|投稿|立即投稿|发布笔记|发表|上架|下架|改价|支付|付款|确认支付|立即购买)",
+    re.IGNORECASE,
+)
+
+_CLI_DRAFT_SAFE_RE = re.compile(
+    r"(save\s*(?:as\s*|to\s*)?drafts?|draft\s*only|保存.{0,6}草稿|存.{0,4}草稿|提交草稿|暂存草稿|草稿箱)",
+    re.IGNORECASE,
+)
+
+
+def _is_cli_publish_hint(text: str) -> bool:
+    raw = (text or "").strip()
+    if not raw or _CLI_DRAFT_SAFE_RE.search(raw):
+        return False
+    return bool(_CLI_PUBLISH_HINT_RE.search(raw))
+
+
+def _fetch_profiles_page(
+    client: Any,
+    *,
+    identity_only: bool = False,
+    include_personal: bool = False,
+    page: int = 1,
+    page_size: int = 200,
+) -> list[dict[str, Any]]:
+    """Call client.list_profiles while staying compatible with minimal test doubles."""
+    if include_personal and not identity_only:
+        try:
+            return list(client.list_profiles(include_personal=True, page=page, page_size=page_size))
+        except TypeError:
+            pass
+    try:
+        return list(client.list_profiles(identity_only=identity_only, page=page, page_size=page_size))
+    except TypeError:
+        return list(client.list_profiles())
+
+
+def _list_all_full_profiles(client: Any, *, include_personal: bool = True) -> list[dict[str, Any]]:
+    page = 1
+    page_size = 200
+    out: list[dict[str, Any]] = []
+    last_id = None
+    while True:
+        batch = _fetch_profiles_page(
+            client,
+            identity_only=False,
+            include_personal=include_personal,
+            page=page,
+            page_size=page_size,
+        )
+        out.extend(batch)
+        if len(batch) < page_size:
+            return out
+        tail_id = batch[-1].get("id")
+        if tail_id == last_id:
+            return out
+        last_id = tail_id
+        page += 1
+
+
+def _compute_serial_map(profiles: list[dict[str, Any]]) -> dict[str, int]:
+    """Compute stable 1-based #serial_number matching the UI table (excluding Personal Browser)."""
+    eligible = [
+        p
+        for p in profiles
+        if isinstance(p, dict)
+        and not p.get("is_default_browser")
+        and str(p.get("id") or "") != "pf_default_personal"
+    ]
+    ordered = sorted(
+        eligible,
+        key=lambda p: (
+            0 if int(p.get("sort_order") or 0) > 0 else 1,
+            int(p.get("sort_order") or 0),
+            str(p.get("created_at") or ""),
+            str(p.get("id") or ""),
+        ),
+    )
+    return {str(p.get("id") or ""): idx for idx, p in enumerate(ordered, start=1)}
+
+
+def _format_profile_summary(p: dict[str, Any], serial_map: dict[str, int]) -> dict[str, Any]:
+    pid = str(p.get("id") or "")
+    is_def = bool(p.get("is_default_browser", False)) or pid == "pf_default_personal"
+    grp = p.get("group") if isinstance(p.get("group"), dict) else {}
+    group_id = str(p.get("group_id") or grp.get("id") or "")
+    group_name = str(p.get("group_name") or grp.get("name") or "")
+    px = p.get("proxy") if isinstance(p.get("proxy"), dict) else {}
+    proxy_id = str(p.get("proxy_id") or px.get("id") or "")
+    if px:
+        px_bits = [str(px.get("exit_ip") or px.get("host") or px.get("name") or "").strip()]
+        if px.get("country"):
+            px_bits.append(str(px["country"]).strip())
+        proxy_summary = " ".join(b for b in px_bits if b) or proxy_id or "proxy"
+    elif proxy_id:
+        proxy_summary = proxy_id
+    else:
+        proxy_summary = "direct"
+    tags_raw = p.get("tags")
+    tags = [str(t).strip() for t in tags_raw if str(t).strip()] if isinstance(tags_raw, list) else []
+    kernel_ver = (
+        (p.get("fingerprint") or {}).get("chromium_kernel_version", "")
+        if isinstance(p.get("fingerprint"), dict)
+        else ""
+    ) or str(p.get("chromium_kernel_version") or p.get("chromium_version") or "")
+    serial = 0 if is_def else int(serial_map.get(pid, p.get("serial_number") or p.get("sequence") or 0))
+    return {
+        "id": pid,
+        "serial_number": serial,
+        "name": p.get("name", ""),
+        "running": bool(p.get("running") or p.get("status") == "running"),
+        "is_default_browser": is_def,
+        "group_id": group_id,
+        "group_name": group_name,
+        "tags": tags,
+        "proxy_id": proxy_id,
+        "proxy_summary": proxy_summary,
+        "kernel_version": kernel_ver,
+    }
+
+
+def _filter_profile_summaries(
+    items: list[dict[str, Any]],
+    *,
+    group: str = "",
+    tag: str = "",
+    running_only: bool = False,
+) -> list[dict[str, Any]]:
+    out = items
+    if running_only:
+        out = [item for item in out if item.get("running")]
+    g_clean = (group or "").strip().lower()
+    if g_clean:
+        out = [
+            item
+            for item in out
+            if str(item.get("group_id") or "").lower() == g_clean
+            or g_clean in str(item.get("group_name") or "").lower()
+        ]
+    t_clean = (tag or "").strip().lower()
+    if t_clean:
+        out = [
+            item
+            for item in out
+            if any(t_clean == str(t).lower() or t_clean in str(t).lower() for t in (item.get("tags") or []))
+        ]
+    return out
+
+
+def _available_profiles_hint(client: Any, *, limit: int = 8) -> str:
+    try:
+        full = _list_all_full_profiles(client, include_personal=True)
+        smap = _compute_serial_map(full)
+        summaries = [_format_profile_summary(p, smap) for p in full]
+        summaries.sort(
+            key=lambda x: (
+                0 if x.get("is_default_browser") else (1 if x["serial_number"] > 0 else 2),
+                x["serial_number"],
+                str(x["name"]),
+            )
+        )
+    except Exception:  # noqa: BLE001
+        return ""
+    if not summaries:
+        return ""
+    chips: list[str] = []
+    for item in summaries[:limit]:
+        prefix = f"#{item['serial_number']} " if item["serial_number"] > 0 else ""
+        grp = f" [{item['group_name']}]" if item.get("group_name") else ""
+        chips.append(f"{prefix}{item['name']}{grp}")
+    extra = f" (+{len(summaries) - limit} more)" if len(summaries) > limit else ""
+    return f" Available profiles: {', '.join(chips)}{extra}."
+
+
+def _find_profile_by_ref(
+    client: MoltskinClient,
+    needle: str,
+    *,
+    allow_substring: bool = False,
+) -> dict[str, Any] | None:
+    """Paginated lookup by exact ID, #serial_number, exact/case-insensitive name, or unique substring."""
     clean = (needle or "").strip()
     if not clean:
         return None
+    m_serial = _SERIAL_REF_RE.match(clean)
+    if m_serial:
+        target_seq = int(m_serial.group(1))
+        if target_seq <= 0:
+            return None
+        full_profiles = _list_all_full_profiles(client, include_personal=False)
+        smap = _compute_serial_map(full_profiles)
+        for prof in full_profiles:
+            if smap.get(str(prof.get("id") or "")) == target_seq:
+                return prof
+        return None
+
     page = 1
     page_size = 200
     folded = clean.lower()
     fallback = None
+    substring_matches: list[dict[str, Any]] = []
     last_id = None
     while True:
-        profiles = client.list_profiles(identity_only=True, page=page, page_size=page_size)
+        profiles = _fetch_profiles_page(client, identity_only=True, page=page, page_size=page_size)
         for profile in profiles:
-            if profile.get("id") == clean or profile.get("name") == clean:
+            pname = str(profile.get("name") or "")
+            if profile.get("id") == clean or pname == clean:
                 return profile
-            if fallback is None and str(profile.get("name") or "").lower() == folded:
+            pname_l = pname.lower()
+            if fallback is None and pname_l == folded:
                 fallback = profile
+            elif allow_substring:
+                if len(folded) >= 2 and (folded in pname_l):
+                    substring_matches.append(profile)
+                elif len(folded) == 1 and re.search(rf"(?:^|[\s\-_/]){re.escape(folded)}(?:$|[\s\-_/])", pname_l):
+                    substring_matches.append(profile)
         if len(profiles) < page_size:
-            if fallback is None and hasattr(client, "get_default_browser"):
-                if clean == "pf_default_personal" or folded in ("个人浏览器", "personal browser"):
+            if fallback is not None:
+                return fallback
+            if hasattr(client, "get_default_browser"):
+                if clean == "pf_default_personal" or folded in _PERSONAL_BROWSER_ALIASES:
                     try:
                         db_state = client.get_default_browser()
                         db_prof = db_state.get("profile") if isinstance(db_state, dict) else None
@@ -205,7 +426,17 @@ def _find_profile_by_ref(client: MoltskinClient, needle: str) -> dict[str, Any] 
                             return db_prof
                     except Exception:  # noqa: BLE001
                         pass
-            return fallback
+            if allow_substring and substring_matches:
+                if len(substring_matches) == 1:
+                    return substring_matches[0]
+                names = ", ".join(f"'{p.get('name')}' ({p.get('id')})" for p in substring_matches[:6])
+                raise BrowserCLIError(
+                    "AMBIGUOUS_PROFILE",
+                    f"Profile '{clean}' matched {len(substring_matches)} windows ({names}). "
+                    "Pass the exact profile name, ID, or #serial_number.",
+                    transient=False,
+                )
+            return None
         if profiles[-1]["id"] == last_id:
             raise BrowserCLIError("PROFILE_LIST_CHANGED", "Unable to finish paging profiles.", transient=True)
         last_id = profiles[-1]["id"]
@@ -216,9 +447,10 @@ def _resolve_profile_id(client: MoltskinClient, name_or_id: str) -> str:
     clean = (name_or_id or "").strip()
     if not clean:
         raise BrowserCLIError("INVALID_PROFILE", "Profile name or ID must not be empty.", transient=False)
-    matched = _find_profile_by_ref(client, clean)
+    matched = _find_profile_by_ref(client, clean, allow_substring=True)
     if matched is None:
-        raise BrowserCLIError("PROFILE_NOT_FOUND", f"Profile '{clean}' not found.", transient=False)
+        hint = _available_profiles_hint(client)
+        raise BrowserCLIError("PROFILE_NOT_FOUND", f"Profile '{clean}' not found.{hint}", transient=False)
     return str(matched["id"])
 
 
@@ -597,11 +829,16 @@ class MoltskinBrowserSession:
         persist_refs: bool = False,
         refs_store_path: Path | None = None,
         session_key: str = "",
+        draft_only: bool | None = None,
     ):
         self.client = client
         self.active_profile_id = profile_id
         self.active_target_id = target_id
         self.active_url: str = ""
+        if draft_only is not None:
+            self.draft_only: bool = bool(draft_only)
+        else:
+            self.draft_only = os.environ.get("MOLTSKIN_DRAFT_ONLY", "").strip().lower() in ("1", "true", "yes", "on")
         self._session_key: str = str(
             session_key or os.environ.get("MOLTSKIN_SESSION_ID", "") or detect_caller_agent() or ""
         ).strip()
@@ -739,6 +976,10 @@ class MoltskinBrowserSession:
         self._pace_override = None
         return self.input_mode
 
+    def set_draft_only(self, enabled: bool = True) -> bool:
+        self.draft_only = bool(enabled)
+        return self.draft_only
+
     def _require_profile(self) -> str:
         if not self.active_profile_id and hasattr(self.client, "launch_default_browser"):
             self.use_default_browser(focus=False)
@@ -772,23 +1013,17 @@ class MoltskinBrowserSession:
 
     # ---- Profiles -----------------------------------------------------------
 
-    def list_profiles(self) -> list[dict[str, Any]]:
-        profiles = self.client.list_profiles()
-        result: list[dict[str, Any]] = []
-        for p in profiles:
-            result.append(
-                {
-                    "id": p.get("id", ""),
-                    "name": p.get("name", ""),
-                    "running": bool(p.get("running", False)),
-                    "is_default_browser": bool(p.get("is_default_browser", False)),
-                    "proxy_id": p.get("proxy_id") or "",
-                    "kernel_version": (p.get("fingerprint") or {}).get("chromium_kernel_version", "")
-                    if isinstance(p.get("fingerprint"), dict)
-                    else p.get("chromium_kernel_version", ""),
-                }
-            )
-        return result
+    def list_profiles(
+        self,
+        *,
+        group: str = "",
+        tag: str = "",
+        running_only: bool = False,
+    ) -> list[dict[str, Any]]:
+        profiles = _list_all_full_profiles(self.client, include_personal=True)
+        serial_map = _compute_serial_map(profiles)
+        items = [_format_profile_summary(p, serial_map) for p in profiles]
+        return _filter_profile_summaries(items, group=group, tag=tag, running_only=running_only)
 
     def create_profile(
         self,
@@ -869,8 +1104,8 @@ class MoltskinBrowserSession:
             if not self._profile_running(pid):
                 raise
 
-    def _find_profile(self, needle: str) -> dict[str, Any] | None:
-        return _find_profile_by_ref(self.client, needle)
+    def _find_profile(self, needle: str, *, allow_substring: bool = False) -> dict[str, Any] | None:
+        return _find_profile_by_ref(self.client, needle, allow_substring=allow_substring)
 
     def use_profile(
         self,
@@ -886,13 +1121,14 @@ class MoltskinBrowserSession:
         if not needle:
             raise BrowserCLIError("INVALID_PROFILE", "Profile name or id must not be empty.", transient=False)
 
-        matched = self._find_profile(needle)
+        matched = self._find_profile(needle, allow_substring=not create)
 
         if matched is None:
             if not create:
+                hint = _available_profiles_hint(self.client)
                 raise BrowserCLIError(
                     "PROFILE_NOT_FOUND",
-                    f"Profile '{needle}' not found (pass create=True to auto-create).",
+                    f"Profile '{needle}' not found (pass --create or create=True to create a new profile).{hint}",
                     transient=False,
                 )
             create_kwargs: dict[str, Any] = {"name": needle}
@@ -1129,6 +1365,8 @@ class MoltskinBrowserSession:
                 if el.get("in_iframe"):
                     origin = el.get("frame_origin")
                     parts.append(f"[iframe {origin}]" if origin else "[iframe]")
+                if el.get("hidden"):
+                    parts.append("[hidden]")
                 if el.get("disabled"):
                     parts.append("[disabled]")
                 lines.append(" ".join(parts))
@@ -1253,7 +1491,9 @@ class MoltskinBrowserSession:
                 return fn()
             except Exception as exc:  # noqa: BLE001
                 last_err = exc
-                if not retry_cdp_timeout and isinstance(exc, MoltskinError) and exc.code == "CDP_TIMEOUT":
+                if not retry_cdp_timeout and isinstance(exc, MoltskinError) and (
+                    exc.code in ("CDP_TIMEOUT", "TIMEOUT") or exc.status in (408, 504)
+                ):
                     raise
                 match = _REF_RE.fullmatch(target.strip()) if target else None
                 if match and isinstance(exc, MoltskinError) and exc.code in ("STALE_ELEMENT_REF", "STALE_FRAME_REF"):
@@ -1279,6 +1519,78 @@ class MoltskinBrowserSession:
 
     # ---- Interactions -------------------------------------------------------
 
+    def _check_click_guards(self, target: str | None, sel: str | None) -> None:
+        raw = (target or "").strip()
+        ref_el: dict[str, Any] | None = None
+        m = _REF_RE.match(raw) if raw else None
+        if m:
+            norm_ref = f"@{m.group(1)}"
+            ref_el = self._refs.get(norm_ref)
+            if isinstance(ref_el, dict) and ref_el.get("hidden") and str(ref_el.get("type") or "").lower() == "file":
+                raise BrowserCLIError(
+                    "HIDDEN_FILE_INPUT",
+                    f"{norm_ref} is a hidden <input type='file'> control. "
+                    f"Call upload('{norm_ref}', '/path/to/file') directly instead of click().",
+                    transient=False,
+                )
+
+        if not self.draft_only:
+            return
+
+        probe_texts: list[str] = []
+        if raw:
+            probe_texts.append(raw)
+        if sel and not sel.startswith("snap-ref:"):
+            probe_texts.append(sel)
+        if isinstance(ref_el, dict):
+            probe_texts.append(f"{ref_el.get('label') or ''} {ref_el.get('selector') or ''}")
+        elif sel:
+            for cached in self._refs.values():
+                if isinstance(cached, dict) and (cached.get("ref") == sel or cached.get("selector") == sel):
+                    probe_texts.append(f"{cached.get('label') or ''} {cached.get('selector') or ''}")
+                    break
+
+        combined = " ".join(t for t in probe_texts if t).strip()
+        if combined and _is_cli_publish_hint(combined):
+            label_disp = (ref_el or {}).get("label") or raw or sel or "publish"
+            raise BrowserCLIError(
+                "PUBLISH_BLOCKED_DRAFT_ONLY",
+                f"Draft-only safety lock blocked clicking publish/high-impact target '{label_disp}'. "
+                "Save as draft instead, or remove --draft-only after human review.",
+                transient=False,
+            )
+
+        # If a raw CSS selector was passed without a cached @N label, inspect its DOM text/aria-label before clicking.
+        if sel and not sel.startswith(("snap-ref:", "frame-ref:")) and " >>> " not in sel and not isinstance(ref_el, dict):
+            try:
+                dom_hint = self.client.evaluate(
+                    self.active_profile_id,
+                    f"""(() => {{
+                      const el = document.querySelector({json.dumps(sel)});
+                      if (!el) return '';
+                      return [
+                        el.innerText || el.textContent || '',
+                        el.getAttribute('aria-label') || '',
+                        el.getAttribute('value') || '',
+                        el.getAttribute('title') || '',
+                        el.getAttribute('data-testid') || ''
+                      ].join(' ').replace(/\\s+/g, ' ').trim().slice(0, 160);
+                    }})()""",
+                    target_id=self.active_target_id,
+                    isolated=True,
+                )
+                if isinstance(dom_hint, str) and dom_hint and _is_cli_publish_hint(dom_hint):
+                    raise BrowserCLIError(
+                        "PUBLISH_BLOCKED_DRAFT_ONLY",
+                        f"Draft-only safety lock blocked clicking publish/high-impact button ({dom_hint!r}). "
+                        "Save as draft instead, or remove --draft-only after human review.",
+                        transient=False,
+                    )
+            except BrowserCLIError:
+                raise
+            except Exception:  # noqa: BLE001
+                pass
+
     def click(
         self,
         target: str | None = None,
@@ -1295,8 +1607,9 @@ class MoltskinBrowserSession:
     ) -> dict[str, Any]:
         pid = self._require_profile()
         hum_arg, should_pace = self._resolve_action_input(humanize)
-        self._pace_before_action(enabled=should_pace)
         sel = self.resolve_target(target) if target is not None else None
+        self._check_click_guards(target, sel)
+        self._pace_before_action(enabled=should_pace)
 
         def _do() -> dict[str, Any]:
             kw: dict[str, Any] = {
@@ -1347,8 +1660,10 @@ class MoltskinBrowserSession:
                 kw["speed"] = speed
             return self.client.fill(pid, selector=sel, value=value, **kw)
 
-        # Enter can submit the form before Chromium acknowledges the key event.
-        res = self._with_retry(_do, retries=retries, retry_cdp_timeout=not submit, target=target)
+        # Short idempotent clear+fill can safely retry a dropped CDP ack when submit=False;
+        # never replay long-form bodies (>240 chars), append mode (clear=False), or submit=True.
+        can_retry_timeout = (not submit) and bool(clear) and len(str(value or "")) <= 240
+        res = self._with_retry(_do, retries=retries, retry_cdp_timeout=can_retry_timeout, target=target)
         self._record_action_outcome(res)
         return res
 
@@ -1981,6 +2296,7 @@ class MoltskinBrowserSession:
             "screenshot": self.screenshot,
             "set_input_mode": self.set_input_mode,
             "set_pace": self.set_pace,
+            "set_draft_only": self.set_draft_only,
             "site": self.site,
             "get_totp": self.get_totp,
             "autofill": self.autofill,
@@ -2470,6 +2786,64 @@ def _link_or_copy_skill(src_dir: Path, dest: Path) -> None:
             shutil.copytree(src_dir, dest, dirs_exist_ok=True)
 
 
+def _ensure_bin_dir_on_user_path(bin_dir: Path) -> bool:
+    """Best-effort user-level PATH registration for ~/.local/bin (real installs only, zero sudo)."""
+    bin_str = str(bin_dir)
+    path_entries = [p.strip() for p in os.environ.get("PATH", "").split(os.pathsep) if p.strip()]
+    norm_target = os.path.normcase(os.path.normpath(bin_str))
+    already_in_env = any(os.path.normcase(os.path.normpath(p)) == norm_target for p in path_entries)
+    if not already_in_env:
+        os.environ["PATH"] = f"{bin_str}{os.pathsep}{os.environ.get('PATH', '')}".rstrip(os.pathsep)
+
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            import winreg
+
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_READ | winreg.KEY_WRITE) as key:
+                try:
+                    cur_val, val_type = winreg.QueryValueEx(key, "Path")
+                except FileNotFoundError:
+                    cur_val, val_type = "", winreg.REG_EXPAND_SZ
+                parts = [p.strip() for p in str(cur_val or "").split(";") if p.strip()]
+                has_entry = any(
+                    os.path.normcase(os.path.normpath(os.path.expandvars(p))) == norm_target for p in parts
+                )
+                if not has_entry:
+                    parts.append(bin_str)
+                    winreg.SetValueEx(key, "Path", 0, val_type or winreg.REG_EXPAND_SZ, ";".join(parts))
+                    try:
+                        ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "Environment", 0x0002, 1000, None)
+                    except Exception:  # noqa: BLE001
+                        pass
+            return True
+        except Exception:  # noqa: BLE001
+            return already_in_env
+
+    if already_in_env:
+        return True
+
+    export_line = 'export PATH="$HOME/.local/bin:$PATH"'
+    user_home = Path.home()
+    shell_name = Path(os.environ.get("SHELL", "")).name
+    rc_candidates: list[Path] = []
+    if sys.platform == "darwin" or shell_name == "zsh":
+        rc_candidates.append(user_home / ".zshrc")
+    if shell_name == "bash" or (user_home / ".bashrc").is_file():
+        rc_candidates.append(user_home / ".bashrc")
+    updated = False
+    for rc in rc_candidates:
+        try:
+            existing = rc.read_text(encoding="utf-8") if rc.is_file() else ""
+            if ".local/bin" not in existing:
+                prefix = "\n" if existing and not existing.endswith("\n") else ""
+                rc.write_text(f"{existing}{prefix}# Added by Moltskin Browser CLI\n{export_line}\n", encoding="utf-8")
+            updated = True
+        except OSError:
+            continue
+    return updated
+
+
 def install_skills(
     *,
     targets: list[str] | None = None,
@@ -2505,6 +2879,7 @@ def install_skills(
 
     bin_path_str = ""
     mcp_bin_str = ""
+    path_configured = False
     if install_bin:
         bin_path = _skill_bin_path(h)
         _write_cli_wrapper(bin_path, "moltskin.browser_cli")
@@ -2512,12 +2887,15 @@ def install_skills(
         mcp_bin = _mcp_bin_path(h)
         _write_cli_wrapper(mcp_bin, "moltskin.services.core.mcp_server")
         mcp_bin_str = str(mcp_bin)
+        if home is None:
+            path_configured = _ensure_bin_dir_on_user_path(bin_path.parent)
 
     return {
         "skill_source": str(src_dir),
         "installed": installed,
         "bin": bin_path_str,
         "mcp_bin": mcp_bin_str,
+        "path_configured": path_configured,
     }
 
 
@@ -2642,7 +3020,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
             pass
         default_browser_info = None
         try:
-            db_state = client.get_default_browser(create_if_missing=False)
+            db_state = client.get_default_browser()
             db_prof = db_state.get("profile") if isinstance(db_state, dict) else None
             if isinstance(db_prof, dict):
                 default_browser_info = {
@@ -2675,22 +3053,15 @@ def _cmd_status(args: argparse.Namespace) -> int:
 
 def _cmd_profiles(args: argparse.Namespace) -> int:
     with MoltskinClient(base_url=args.base_url, token=args.token) as client:
-        profiles = client.list_profiles(include_personal=True)
-        items = [
-            {
-                "id": p.get("id", ""),
-                "name": p.get("name", ""),
-                "running": bool(p.get("running") or p.get("status") == "running"),
-                "is_default_browser": bool(p.get("is_default_browser", False)),
-                "proxy_id": p.get("proxy_id") or "",
-                "kernel_version": (p.get("fingerprint") or {}).get("chromium_kernel_version", "")
-                if isinstance(p.get("fingerprint"), dict)
-                else p.get("chromium_kernel_version", ""),
-            }
-            for p in profiles
-        ]
-        if getattr(args, "running", False):
-            items = [item for item in items if item["running"]]
+        profiles = _list_all_full_profiles(client, include_personal=True)
+        serial_map = _compute_serial_map(profiles)
+        items = [_format_profile_summary(p, serial_map) for p in profiles]
+        items = _filter_profile_summaries(
+            items,
+            group=str(getattr(args, "group", "") or ""),
+            tag=str(getattr(args, "tag", "") or ""),
+            running_only=bool(getattr(args, "running", False)),
+        )
         print(json.dumps(items, ensure_ascii=False, indent=2))
     return 0
 
@@ -2722,12 +3093,26 @@ def _cmd_run(args: argparse.Namespace) -> int:
     input_mode = _resolve_cli_input_mode(args)
     agent_src = detect_caller_agent(getattr(args, "agent", None)) or "cli"
     session_key = str(getattr(args, "session", "") or os.environ.get("MOLTSKIN_SESSION_ID", "") or agent_src).strip()
+    draft_only = True if getattr(args, "draft_only", False) else None
+    has_creation_opts = bool(
+        getattr(args, "create", False)
+        or getattr(args, "proxy", "")
+        or getattr(args, "kernel", "")
+        or (getattr(args, "os_family", "auto") not in ("", "auto"))
+    )
+    allow_create = has_creation_opts and not getattr(args, "no_create", False)
     with MoltskinClient(base_url=args.base_url, token=args.token, agent_source=agent_src) as client:
-        session = MoltskinBrowserSession(client, input_mode=input_mode, persist_refs=True, session_key=session_key)
+        session = MoltskinBrowserSession(
+            client,
+            input_mode=input_mode,
+            persist_refs=True,
+            session_key=session_key,
+            draft_only=draft_only,
+        )
         if args.profile:
             session.use_profile(
                 args.profile,
-                create=not getattr(args, "no_create", False),
+                create=allow_create,
                 kernel=args.kernel or "",
                 proxy=args.proxy or "",
                 os_family=getattr(args, "os_family", "auto") or "auto",
@@ -3093,6 +3478,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p_profiles = sub.add_parser("profiles", help="List existing fingerprint profiles in the control panel")
     p_profiles.add_argument("--running", action="store_true", help="Only show currently running profiles")
+    p_profiles.add_argument("--group", "-g", default="", help="Filter by group name or group_id (e.g. '跨境品牌店铺')")
+    p_profiles.add_argument("--tag", "-t", default="", help="Filter by profile tag")
     p_profiles.set_defaults(func=_cmd_profiles)
 
     p_help = sub.add_parser("help", help="Print the compact batch helper API reference")
@@ -3100,8 +3487,11 @@ def main(argv: list[str] | None = None) -> int:
     p_help.set_defaults(func=lambda a: (print(format_api_help(a.topic)), 0)[1])
 
     p_run = sub.add_parser("run", help="Execute a batch browser script from stdin, -c, or -f")
-    p_run.add_argument("--profile", "-p", default="", help="Profile name or ID to select/launch before running")
+    p_run.add_argument("--profile", "-p", default="", help="Profile name, ID, or #serial_number (e.g. '#2') to select/launch")
+    p_run.add_argument("--create", action="store_true", help="Auto-create --profile if it does not exist (also implied by --proxy/--kernel/--os)")
     p_run.add_argument("--no-create", action="store_true", help="Fail if --profile does not already exist in the control panel")
+    p_run.add_argument("--draft-only", action="store_true", help="Hard safety lock: block clicking publish/send/checkout buttons while allowing draft saves")
+    p_run.add_argument("--session", default=argparse.SUPPRESS, help="Session ID to isolate active-tab state across concurrent agents")
     p_run.add_argument("--os", dest="os_family", default="auto", choices=("auto", "macos", "windows", "linux"), help="OS fingerprint preset when auto-creating a profile")
     p_run.add_argument("--kernel", default="", help="Chromium kernel version when auto-creating a profile (e.g. 159.0.8154.113)")
     p_run.add_argument("--proxy", default="", help="Proxy URI or pool ID (px_...) when auto-creating a profile")

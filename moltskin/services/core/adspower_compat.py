@@ -191,6 +191,15 @@ def _webdriver_binary_hint(chromium_version: str = "") -> str:
         return ""
 
 
+def _extract_devtools_ws_url(ep: Any) -> str:
+    if isinstance(ep, tuple) and len(ep) == 2:
+        port, ws_path = ep
+        return f"ws://127.0.0.1:{int(port)}{ws_path}"
+    if isinstance(ep, dict):
+        return str(ep.get("ws_url") or "")
+    return str(ep or "")
+
+
 def _parse_ws_endpoint(ws_url: str) -> tuple[str, str]:
     parsed = urlparse(ws_url)
     host = parsed.hostname or "127.0.0.1"
@@ -245,7 +254,7 @@ def op_browser_start(
     except cdp.CDPError as exc:
         return _err(f"Browser launched but DevTools endpoint unavailable: {exc}")
 
-    ws_url = str(ep["ws_url"])
+    ws_url = _extract_devtools_ws_url(ep)
     selenium_addr, debug_port = _parse_ws_endpoint(ws_url)
     return _ok(
         {
@@ -307,7 +316,7 @@ def op_browser_active(
     if row["status"] == "running":
         try:
             ep = cdp.read_devtools_endpoint(profile_dir, timeout=0.8)
-            ws_url = str(ep["ws_url"])
+            ws_url = _extract_devtools_ws_url(ep)
             selenium_addr, debug_port = _parse_ws_endpoint(ws_url)
             return _ok(
                 {

@@ -139,9 +139,24 @@ def _extract_target_profile_ids(tool_name: str, args: dict[str, Any]) -> list[st
     return list(dict.fromkeys(pids))
 
 _PUBLISH_HINT_RE = re.compile(
-    r"(post|tweet|publish|submit|reply|send|share|confirm|delete|remove|发布|发帖|推文|发送|提交|确认发布|删除)",
+    r"(post|tweet|publish|submit|reply|send|share|confirm|delete|remove|"
+    r"checkout|place\s*order|pay\s*now|"
+    r"发布|发帖|推文|发送|提交|确认发布|删除|群发|投稿|立即投稿|发布笔记|发表|上架|下架|改价|支付|付款|确认支付|立即购买)",
     re.IGNORECASE,
 )
+
+_DRAFT_SAFE_HINT_RE = re.compile(
+    r"(save\s*(?:as\s*|to\s*)?drafts?|draft\s*only|保存.{0,6}草稿|存.{0,4}草稿|提交草稿|暂存草稿|草稿箱)",
+    re.IGNORECASE,
+)
+
+
+def is_publish_or_irreversible_hint(text: str) -> bool:
+    """Return True when selector/label text denotes a publish or irreversible action (excluding draft saves)."""
+    raw = (text or "").strip()
+    if not raw or _DRAFT_SAFE_HINT_RE.search(raw):
+        return False
+    return bool(_PUBLISH_HINT_RE.search(raw))
 
 
 

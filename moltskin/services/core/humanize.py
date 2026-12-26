@@ -460,8 +460,16 @@ def generate_typing_plan(
     *,
     speed: float = 1.0,
     rng: random.Random | None = None,
+    long_text_threshold: int = 240,
 ) -> list[KeyStep]:
-    """Create a realistic typing sequence with digraph flight times and key-hold dwell."""
+    """Create a realistic typing sequence with digraph flight times and key-hold dwell.
+
+    For short inputs (``<= long_text_threshold`` chars), emits per-character physical
+    keystrokes and 1–2 char CJK/emoji IME commits. For long-form bodies (articles,
+    multi-paragraph drafts), types an authentic physical lead-in (~28 chars) followed
+    by grapheme-safe sentence/paragraph composition bursts and physical Enter keys so
+    1,500–10,000+ char drafts complete in ~2–3.5s without clipboard pollution or timeouts.
+    """
     r = rng or random
     spd = max(0.25, min(float(speed or 1.0), 4.0))
     # Normalize CRLF/CR to LF so Windows line endings never produce double newlines.
@@ -496,9 +504,19 @@ def generate_typing_plan(
             break
         return end
 
-    i = 0
     n = len(text)
-    while i < n:
+    is_long = long_text_threshold > 0 and n > long_text_threshold
+    # Determine grapheme-safe lead-in boundary (~28 chars) when adaptive long-text mode is active.
+    lead_limit = n
+    if is_long:
+        probe = 0
+        target_lead = min(18, max(10, long_text_threshold // 12))
+        while probe < n and probe < target_lead:
+            probe = _next_grapheme_end(text, probe)
+        lead_limit = probe
+
+    i = 0
+    while i < lead_limit:
         ch = text[i]
         mapped = _map_physical_char(ch)
         if mapped is not None:
@@ -544,7 +562,7 @@ def generate_typing_plan(
             g1_end = _next_grapheme_end(text, i)
             end = g1_end
             if (
-                g1_end < n
+                g1_end < lead_limit
                 and g1_end - i == 1
                 and _map_physical_char(text[g1_end]) is None
                 and r.random() < 0.55
@@ -565,5 +583,86 @@ def generate_typing_plan(
             prev_ch = chunk[-1]
             prev_shift = False
             i = end
+
+    if i >= n:
+        return steps
+
+    # Long-form adaptive composition bursts: preserve physical Enter keys when paragraph
+    # count is moderate (so Draft.js / ProseMirror / Lexical contenteditable editors create
+    # genuine paragraph blocks), and scale chunk size so total duration stays ~1.8–3.2s.
+    rem_len = n - i
+    rem_newlines = text.count("\n", i)
+    physical_newlines = rem_newlines <= 120
+    target_bursts = 24
+    base_chunk_size = max(72, (rem_len + target_bursts - 1) // target_bursts)
+    punct_breaks = frozenset("。！？；.!?;，,、 ")
+
+    # Scale per-burst and newline cadence so total burst-phase delay stays bounded (~1.4–2.8s / spd)
+    nl_count = rem_newlines if physical_newlines else 0
+    est_bursts = max(1, (rem_len // base_chunk_size) + nl_count)
+    per_burst_mean = min(0.058, max(0.008, 1.15 / est_bursts))
+    nl_dwell_mean = 0.022 if nl_count <= 24 else max(0.006, min(0.016, 0.55 / max(1, nl_count)))
+    nl_flight_mean = 0.020 if nl_count <= 24 else max(0.006, min(0.016, 0.55 / max(1, nl_count)))
+
+    while i < n:
+        if physical_newlines and text[i] == "\n":
+            flight = max(0.006, r.gauss(nl_flight_mean, nl_flight_mean * 0.22)) / spd
+            dwell = max(0.006, min(0.042, r.gauss(nl_dwell_mean, nl_dwell_mean * 0.22))) / spd
+            steps.append(
+                KeyStep(
+                    kind="key",
+                    text="\r",
+                    flight_sec=round(flight, 4),
+                    dwell_sec=round(dwell, 4),
+                    key="Enter",
+                    code="Enter",
+                    vk=13,
+                    shift=False,
+                )
+            )
+            i += 1
+            continue
+
+        jitter_span = int(base_chunk_size * r.uniform(0.75, 1.28))
+        raw_end = min(n, i + max(32, jitter_span))
+        if physical_newlines:
+            nl_pos = text.find("\n", i)
+            if 0 <= nl_pos < raw_end:
+                raw_end = nl_pos
+
+        # Snap near natural punctuation/space boundary if available in the last 30% of the burst,
+        # then advance to a clean grapheme cluster boundary.
+        if raw_end < n and (not physical_newlines or text[raw_end] != "\n"):
+            search_floor = i + max(16, int((raw_end - i) * 0.68))
+            probe_idx = raw_end
+            while probe_idx > search_floor:
+                if text[probe_idx - 1] in punct_breaks:
+                    raw_end = probe_idx
+                    break
+                probe_idx -= 1
+
+        end = i
+        while end < raw_end:
+            nxt = _next_grapheme_end(text, end)
+            if physical_newlines and nxt > i and "\n" in text[end:nxt]:
+                nl_off = text.find("\n", end, nxt)
+                if nl_off > i:
+                    end = nl_off
+                break
+            end = nxt
+        if end <= i:
+            end = _next_grapheme_end(text, i)
+
+        chunk = text[i:end]
+        flight = max(0.006, r.gauss(per_burst_mean, per_burst_mean * 0.25)) / spd
+        steps.append(
+            KeyStep(
+                kind="ime",
+                text=chunk,
+                flight_sec=round(flight, 4),
+                dwell_sec=0.0,
+            )
+        )
+        i = end
 
     return steps
