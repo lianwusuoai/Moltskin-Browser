@@ -331,6 +331,7 @@ def test_issue91_audio_latency_and_channels_vary_deterministically_across_seeds(
                 args=[
                     f"--moltskin-hardware-seed={seed}",
                     f"--moltskin-platform={platform}",
+                    "--disable-audio-output",
                 ],
             )
             try:

@@ -46,6 +46,7 @@ jobs:
       MOLTSKIN_TEST_NATIVE_BROWSERS: "1"
       MOLTSKIN_KEY_BACKEND: "file"
       PYTHONUTF8: "1"
+      PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -93,7 +94,7 @@ jobs:
           print(f"[macOS native] Running {len(files)} native test files:")
           for f in files:
               print("  -", f)
-          rc = subprocess.call([sys.executable, "-m", "pytest", "-q", "--tb=short", "--durations=15", *files])
+          rc = subprocess.call([sys.executable, "-m", "pytest", "-v", "--tb=short", "--durations=15", *files])
           raise SystemExit(rc)
           PY
 
@@ -105,6 +106,7 @@ jobs:
       MOLTSKIN_TEST_NATIVE_BROWSERS: "1"
       MOLTSKIN_KEY_BACKEND: "file"
       PYTHONUTF8: "1"
+      PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

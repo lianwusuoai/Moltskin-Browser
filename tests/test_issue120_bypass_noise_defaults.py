@@ -134,3 +134,40 @@ def test_issue120_standalone_launch_browser_honors_fingerprint_noise_toggles(dat
         pass
     assert f"--moltskin-canvas-noise={fp['canvas_noise_seed']}" in commands[1]
     assert f"--moltskin-audio-noise={fp['audio_noise_seed']}" in commands[1]
+
+
+def test_issue120_starter_ecommerce_seeds_follow_global_noise_defaults(data_dir):
+    with _api(data_dir) as api:
+        # Default stealth tier: starter ecommerce/social/scraper bundles must NOT force noise on.
+        fp_ecom = db._build_starter_fingerprint_bundle("ecommerce", ver_hint="159.0.8154.113")
+        assert fp_ecom["chromium_canvas_noise"] == 0
+        assert fp_ecom["chromium_audio_noise"] == 0
+
+        with db.session() as conn:
+            inserted = db.ensure_default_module_presets(conn, force=True)
+            assert inserted > 0
+            ecom_rows = conn.execute(
+                "SELECT p.chromium_canvas_noise, p.chromium_audio_noise "
+                "FROM profiles p JOIN profile_modules pm ON pm.profile_id = p.id "
+                "WHERE pm.module = 'ecommerce'"
+            ).fetchall()
+            assert len(ecom_rows) >= 4
+            assert all(r["chromium_canvas_noise"] == 0 and r["chromium_audio_noise"] == 0 for r in ecom_rows)
+
+        # When user opts into global isolation noise, starter bundle honors it (except ai_web).
+        api.put(
+            "/api/v1/settings",
+            json={
+                "profile_defaults": {
+                    "hardware_mode": "random_auto",
+                    "chromium_canvas_noise": True,
+                    "chromium_audio_noise": True,
+                }
+            },
+        ).raise_for_status()
+        fp_ecom_iso = db._build_starter_fingerprint_bundle("ecommerce", ver_hint="159.0.8154.113")
+        assert fp_ecom_iso["chromium_canvas_noise"] == 1
+        assert fp_ecom_iso["chromium_audio_noise"] == 1
+        fp_ai = db._build_starter_fingerprint_bundle("ai_web", ver_hint="159.0.8154.113")
+        assert fp_ai["chromium_canvas_noise"] == 0
+        assert fp_ai["chromium_audio_noise"] == 0

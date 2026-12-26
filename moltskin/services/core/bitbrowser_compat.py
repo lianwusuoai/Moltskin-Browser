@@ -624,8 +624,8 @@ def op_browser_update(
                     preset.get("chromium_screen") or "",
                     preset.get("chromium_platform") or "",
                     preset.get("chromium_webgl") or "",
-                    int(preset.get("chromium_canvas_noise", 1)),
-                    int(preset.get("chromium_audio_noise", 1)),
+                    int(bool(preset.get("chromium_canvas_noise", False))),
+                    int(bool(preset.get("chromium_audio_noise", False))),
                     custom_ua or preset.get("chromium_user_agent") or "",
                 ),
             )

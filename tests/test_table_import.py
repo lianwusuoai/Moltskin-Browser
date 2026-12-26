@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from moltskin.services.core import cookies as cookie_store, db, main, secret_store, security, table_import
+from moltskin.services.core import chromium_presets, cookies as cookie_store, db, main, secret_store, security, table_import
 
 
 @pytest.fixture
@@ -899,12 +899,13 @@ def test_issue_107_adspower_external_id_prefers_id_over_acc_id(api):
     assert fb["rows"][0]["external_id"] == "acc_only_1"
 
 
-def test_issue_108_table_import_ignores_stale_ua_by_default_and_supports_opt_in(api):
-    """Issue #108: default import leaves chromium_user_agent empty (follows kernel); keep_imported_ua=True preserves it."""
+def test_issue_108_table_import_ignores_stale_ua_by_default_and_supports_opt_in(api, monkeypatch):
+    """Issue #108 & #114: default same-OS import leaves UA empty; cross-OS synthesizes fresh UA; keep_imported_ua=True preserves it."""
     stale_ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
     csv_text = f"id,name,ua\nk_ua_1,Auto-UA-Env,\"{stale_ua}\"\n"
 
-    # Default (keep_imported_ua=False): UA cleared to follow live kernel, OS still inferred as macos
+    # 1. Default (keep_imported_ua=False) on same-OS macOS host: UA cleared to follow live kernel, OS still inferred as macos
+    monkeypatch.setattr(chromium_presets.host_platform, "family", "macos")
     res_default = api.post(
         "/api/v1/import/table/commit",
         json={"pasted_text": csv_text},
@@ -916,7 +917,22 @@ def test_issue_108_table_import_ignores_stale_ua_by_default_and_supports_opt_in(
     assert p_def["chromium_user_agent"] == ""
     assert p_def["chromium_platform"].startswith("macos:")
 
-    # Opt-in (keep_imported_ua=True): preserves explicit imported UA
+    # 2. Default (keep_imported_ua=False) on cross-OS Linux host: stale Chrome/152 UA replaced with fresh macOS UA
+    monkeypatch.setattr(chromium_presets.host_platform, "family", "linux")
+    csv_cross = f"id,name,ua\nk_ua_cross,Cross-UA-Env,\"{stale_ua}\"\n"
+    res_cross = api.post(
+        "/api/v1/import/table/commit",
+        json={"pasted_text": csv_cross},
+    ).raise_for_status().json()["data"]
+    assert res_cross["created"] == 1
+    p_cross_id = res_cross["created_profiles"][0]["id"]
+    with db.session() as conn:
+        p_cross = conn.execute("SELECT chromium_user_agent, chromium_platform FROM profiles WHERE id=?", (p_cross_id,)).fetchone()
+    assert "Macintosh" in p_cross["chromium_user_agent"]
+    assert "152.0.0.0" not in p_cross["chromium_user_agent"]
+    assert p_cross["chromium_platform"].startswith("macos:")
+
+    # 3. Opt-in (keep_imported_ua=True): preserves explicit imported UA verbatim
     csv_optin = f"id,name,ua\nk_ua_2,Keep-UA-Env,\"{stale_ua}\"\n"
     res_keep = api.post(
         "/api/v1/import/table/commit",

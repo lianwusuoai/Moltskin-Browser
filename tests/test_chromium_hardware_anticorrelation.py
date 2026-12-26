@@ -177,6 +177,7 @@ def test_native_hardware_overrides_and_anticorrelation_surfaces():
             f"--moltskin-hardware-concurrency={concurrency}",
             f"--moltskin-device-memory={memory}",
             "--moltskin-platform=windows:10.0.0:x86_64",
+            "--disable-audio-output",
         ]
         if granted:
             args.extend([

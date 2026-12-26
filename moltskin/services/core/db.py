@@ -1533,6 +1533,7 @@ def _build_starter_fingerprint_bundle(
     ver_hint: str,
     platform_key: str = "",
     exclude_signatures: dict[str, int] | None = None,
+    conn: sqlite3.Connection | None = None,
 ) -> dict[str, Any]:
     """Generate a host-OS-matched, randomized coherent hardware fingerprint bundle for a starter window."""
     from . import chromium_presets
@@ -1544,8 +1545,24 @@ def _build_starter_fingerprint_bundle(
     )
     if exclude_signatures is not None and (sig := preset.get("hardware_signature")):
         exclude_signatures[sig] = exclude_signatures.get(sig, 0) + 1
-    # AI Web windows default to Zero-Noise Pure Native mode to prevent Turnstile / Sentinel PoW loops
-    use_noise = 0 if mod_key == "ai_web" else 1
+    # AI Web windows always use Zero-Noise Pure Native mode; other starter windows follow global profile_defaults
+    if mod_key == "ai_web":
+        canvas_noise = 0
+        audio_noise = 0
+    else:
+        raw_defs: Any = None
+        if conn is not None:
+            row = conn.execute("SELECT value FROM settings WHERE key='profile_defaults'").fetchone()
+            if row:
+                try:
+                    raw_defs = json.loads(row["value"])
+                except Exception:
+                    raw_defs = None
+        else:
+            raw_defs = get_setting("profile_defaults", config.DEFAULTS["profile_defaults"])
+        defs = raw_defs if isinstance(raw_defs, dict) else config.DEFAULTS["profile_defaults"]
+        canvas_noise = int(bool(defs.get("chromium_canvas_noise", False)))
+        audio_noise = int(bool(defs.get("chromium_audio_noise", False)))
     lang = preset["browser_language"]
     tz = preset["browser_timezone"]
     if mod_key == "ai_web":
@@ -1566,8 +1583,8 @@ def _build_starter_fingerprint_bundle(
         "locale_auto": 1,
         "chromium_hardware_concurrency": int(preset["chromium_hardware_concurrency"]),
         "chromium_device_memory": int(preset["chromium_device_memory"]),
-        "chromium_canvas_noise": use_noise,
-        "chromium_audio_noise": use_noise,
+        "chromium_canvas_noise": canvas_noise,
+        "chromium_audio_noise": audio_noise,
         "webrtc_policy": "proxy",
         "geolocation": "auto",
     }
@@ -1608,6 +1625,7 @@ def ensure_default_collect_window(conn: sqlite3.Connection, *, force: bool = Fal
             "scraper",
             ver_hint=_starter_chromium_version_hint(),
             exclude_signatures=used_hw,
+            conn=conn,
         )
         conn.execute(
             """
@@ -1723,6 +1741,7 @@ def ensure_default_email_window(conn: sqlite3.Connection, *, force: bool = False
             "ai_web",
             ver_hint=_starter_chromium_version_hint(),
             exclude_signatures=used_hw,
+            conn=conn,
         )
         conn.execute(
             """
@@ -1841,6 +1860,7 @@ def ensure_default_module_presets(conn: sqlite3.Connection, *, force: bool = Fal
                 ver_hint=ver_hint,
                 platform_key=plat,
                 exclude_signatures=used_hw,
+                conn=conn,
             )
             conn.execute(
                 """
