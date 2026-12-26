@@ -1,6 +1,16 @@
-# Moltskin 项目架构与交付计划
+# Moltskin 项目架构与 AI Agent 路由指南
 
-本文件面向后续参与项目的 agent 和维护者，记录产品定位、代码边界、平台策略、当前阶段和 Windows 移植计划。修改架构级行为前先读本文件。
+## 0. AI Agent 快速路由（必读：先区分「帮用户使用浏览器」与「开发本仓库源码」）
+
+- **场景 A —— 你的任务是帮用户安装部署 Moltskin、零面板创建指纹窗口/配置代理、采集数据或自动发帖/存草稿**：
+  1. **请立即跳转阅读 [`docs/i18n/AI_QUICKSTART.zh-CN.md`](docs/i18n/AI_QUICKSTART.zh-CN.md)**（英文版：[`docs/AI_QUICKSTART.md`](docs/AI_QUICKSTART.md)）与 **[`skills/moltskin-browser/SKILL.md`](skills/moltskin-browser/SKILL.md)**，**无需继续阅读下方的 C++ 编译规范**。
+  2. **严禁编译 Chromium 源码**：终端用户环境直接执行 `.venv/bin/moltskin install`（20 秒自动下载并校验 SHA-256 预编译 `159.0.8154.113` 指纹内核）+ 后台启动 `.venv/bin/moltskin serve` + `.venv/bin/moltskin-browser install-skills --with-mcp`，全程无需点击图形面板即可通过代码建窗、绑代理、过首次登录并执行多平台发帖或草稿任务。
+- **场景 B —— 你的任务是开发、调试、打包或维护 Moltskin 仓库本身的源码与 Chromium 补丁**：
+  请继续阅读下文第 1–8 节的架构边界、SQLite 字段守恒与发版验收规范。
+
+---
+
+本文件下文面向参与项目研发的 agent 和维护者，记录产品定位、代码边界、平台策略、当前阶段和跨平台构建规范。修改架构级行为前先读本文件。
 
 ## 1. 产品定位
 
@@ -27,7 +37,7 @@ moltskin/services/core/main.py       FastAPI 入口、认证中间件与路由�
         ├── chromium.py              Chromium 启动参数与 40 项能力校验
         ├── chromium_presets.py      一键生成自洽真实 Chromium 指纹画像
         ├── cdp_ops/                 Sans-I/O 共享 CDP 操作引擎（同步 cdp.py / 异步 cdp_async.py）
-        ├── mcp_server.py            63 个结构化 MCP 工具服务端
+        ├── mcp_server.py            71 个结构化 MCP 工具服务端
         ├── proxy_bridge.py          每环境 asyncio 本地代理桥（HTTP/HTTPS/SOCKS5 认证）
         ├── proxy_checker.py         自研代理连通性与出口地区探测
         ├── workbench_location.py    离线 MaxMind MMDB 公网 IP 定位解析

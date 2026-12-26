@@ -139,3 +139,39 @@ def test_architecture_module_links():
     paths = re.findall(r"`((?:moltskin|web|scripts)/[A-Za-z0-9_./-]+)`", architecture)
     assert {"moltskin/services/core/extensions_loader.py", "moltskin/services/core/web_templates.py", "web/js/workspaces.js"} <= set(paths)
     assert not [path for path in paths if not (ROOT / path).exists()]
+
+
+def test_ai_quickstart_routing_links_and_heredoc_syntax():
+    required_files = (
+        ROOT / "llms.txt",
+        ROOT / "CLAUDE.md",
+        ROOT / "AGENTS.md",
+        ROOT / "README.md",
+        ROOT / "docs" / "AI_QUICKSTART.md",
+        ROOT / "docs" / "i18n" / "AI_QUICKSTART.zh-CN.md",
+        ROOT / "docs" / "i18n" / "README.zh-CN.md",
+        ROOT / "docs" / "cli-reference.md",
+        ROOT / "docs" / "i18n" / "cli-reference.zh-CN.md",
+    )
+    for f in required_files:
+        assert f.is_file(), f"Missing AI onboarding doc: {f}"
+
+    # 1. Verify every relative markdown link resolves to an existing file
+    md_link_re = re.compile(r"\[[^\]]+\]\(([^)#]+)(?:#[^)]*)?\)")
+    for doc in required_files:
+        content = doc.read_text(encoding="utf-8")
+        for target in md_link_re.findall(content):
+            t = target.strip()
+            if not t or t.startswith(("http://", "https://", "mailto:")):
+                continue
+            resolved = (doc.parent / t).resolve()
+            assert resolved.exists(), f"Broken relative link {t!r} in {doc.relative_to(ROOT)} -> {resolved}"
+
+    # 2. Verify every `moltskin-browser run ... <<'EOF' ... EOF` block compiles cleanly as Python
+    heredoc_re = re.compile(r"moltskin-browser\s+run[^\n]*<<'EOF'\n(.*?)\nEOF", re.DOTALL)
+    for play in (ROOT / "docs" / "AI_QUICKSTART.md", ROOT / "docs" / "i18n" / "AI_QUICKSTART.zh-CN.md"):
+        txt = play.read_text(encoding="utf-8")
+        blocks = heredoc_re.findall(txt)
+        assert len(blocks) >= 3, f"Expected >= 3 executable heredoc blocks in {play}"
+        for idx, code in enumerate(blocks, start=1):
+            compile(code, f"{play.name}#heredoc-{idx}", "exec")

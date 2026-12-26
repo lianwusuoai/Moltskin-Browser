@@ -2,7 +2,9 @@
 
 # Moltskin CLI 命令大全
 
-> **站点命令实测基准**：`2026-12-06 20:39 +08:00`（`macOS arm64` · Moltskin Chromium `159.0.8154.59`，完整数据与脚本见 [platform-cli-benchmark.md](../platform-cli-benchmark.md)）。
+> **AI Agent 零面板自动部署与发帖手册**：若要把仓库直接交给 AI 自动装机、建窗配代理或发帖/存草稿，请先阅读 **[AI_QUICKSTART.zh-CN.md](AI_QUICKSTART.zh-CN.md)** 与 **[`SKILL.md`](../../skills/moltskin-browser/SKILL.md)**。
+>
+> **站点命令实测基准**：`macOS arm64` · Moltskin Chromium `159.0.8154.113`（完整数据与脚本见 [platform-cli-benchmark.md](../platform-cli-benchmark.md)）。
 
 通过 `pip install moltskin`（或源码安装）后，提供三组入口：`moltskin`（内核安装、独立启动与服务/MCP）、`moltskin-mcp`（stdio MCP 服务端）以及 `moltskin-browser`（多账号浏览器批处理与站点命令）。
 
@@ -12,7 +14,7 @@
 
 | 命令 | 说明 |
 | :--- | :--- |
-| `moltskin install [--version 159.0.8154.59] [--force]` | 下载并校验 SHA-256，安装预编译的 Moltskin Chromium 内核（macOS `arm64` / Windows `x64`） |
+| `moltskin install [--version 159.0.8154.113] [--force]` | 下载并校验 SHA-256，安装预编译的 Moltskin Chromium 内核（macOS `arm64` / Windows `x64`） |
 | `moltskin kernels [--json]` | 列出本地已安装及可下载的 Moltskin Chromium 内核版本与能力数 |
 | `moltskin launch [--profile NAME] [--proxy URL] [--os auto\|macos\|windows\|linux\|android\|ios] [--headless] [--badge TEXT] [--json]` | 无需启动守护进程，直接拉起一个独立隐身 Chromium 环境并输出 `cdp_url` / `ws_url` |
 | `moltskin serve [--host 127.0.0.1] [--port 8765]` | 启动本地 Moltskin FastAPI 面板与控制服务 |
@@ -22,9 +24,9 @@
 
 ---
 
-## 二、`moltskin-browser` 核心命令（5 个）
+## 二、`moltskin-browser` 完整命令集（15 个子命令）
 
-`moltskin-browser` 面向 **终端用户** 与 **AI Agent（Claude Code / OpenAI Codex / Google Antigravity / Cursor）**：
+`moltskin-browser` 面向 **终端用户** 与 **AI Agent（Antigravity / Claude Code / OpenAI Codex / Cursor）**：
 - **Tier 1 · Fast API 毫秒级路径**（`~150–800 ms`）：公开 JSON 接口直连，无需启动浏览器渲染；
 - **Tier 2 · 隔离浏览器路径**：
   - **冷启动（首次拉起隔离 Chromium 进程）**：`~2.5–4.8 s`
@@ -33,11 +35,21 @@
 
 | 命令 | 说明 | 典型耗时 |
 | :--- | :--- | :--- |
-| `moltskin-browser status` | 检查本地 Moltskin 服务、已装 Chromium 内核与运行中窗口 | `~30 ms` |
+| `moltskin-browser status` | 检查本地服务、个人浏览器、已装 Chromium 内核与运行中窗口 | `~30 ms` |
+| `moltskin-browser open [url] [--background]` | 启动或聚焦「个人浏览器」（加 `--background` 后台静默不抢焦点） | `~120 ms` |
+| `moltskin-browser profiles [--group 组] [--tag 标签] [--running]` | 列出窗口清单（含面板 `#serial_number`、`group_name`、`tags`、`proxy_summary`） | `~30 ms` |
+| `moltskin-browser run [--profile <名\|ID\|#序号>] [--create] [--draft-only] [--session ID] <<'EOF' ... EOF` | 通用批处理脚本（持久 `@N` 引用、`[hidden]` 隐藏上传框、长文自适应拟人输入、`--draft-only` 发布硬锁、`wait_for_human()` 扫码交接） | 视步骤而定 |
 | `moltskin-browser site list [--format md\|table\|json]` | 查看全部内置平台与接口（12 平台 193 条动作）+ 检测本机已装官方 CLI（`douyin-open-cli`、`gh`） | `~20 ms` |
 | `moltskin-browser site <平台> <动作> [参数]` | 执行内置结构化站点命令（支持 `--profile`、`--limit`、`--format`、`--proxy`、`--kernel`） | 见下表 |
-| `moltskin-browser run [--profile <名>] <<'EOF' ... EOF` | 通用批处理脚本（支持任意网站点击、填表、滚动、`@N` 快照、`wait_for_human()` 人工接管） | 视步骤而定 |
-| `moltskin-browser install-skills` | 一键安装 `~/.local/bin/moltskin-browser` 并软链 Skill 到 Claude / Codex / Antigravity / Cursor | `~50 ms` |
+| `moltskin-browser autofill -p <窗口> [--submit] [--email-otp\|--sms-otp]` | 拟人自动填入已托管账密、6 位 2FA 动态码或绑定邮箱/短信验证码（含防钓鱼跨源拦截） | `~0.8–2.2 s` |
+| `moltskin-browser totp -p <窗口> [--platform 平台]` | 基于保存的 `Base32` 或 `otpauth://` 密钥实时生成 6 位 TOTP 动态码 | `~25 ms` |
+| `moltskin-browser paste-human -p <窗口> [--selector CSS] [--text 文本 \| --text-file 文件]` | 零剪贴板 `paste` 事件的拟人节奏文本输入 | 视字数而定 |
+| `moltskin-browser warmup -p <窗口列表> [--preset social_global\|ecommerce_us\|tech_creator]` | 单窗口或多窗口批量运行 Cookie Robot 养号预热 | 视停留时长 |
+| `moltskin-browser broadcast <navigate\|paste_same\|paste_unique\|scroll> [--profiles <窗口列表>]` | 多窗口同步跳转、按窗口差异化拟人输入或同步滚动（支持多标签页自动寻址） | `~0.4–2.5 s` |
+| `moltskin-browser arrange [--layout grid\|horizontal\|cascade] [--profiles <窗口列表>]` | 将运行中浏览器窗口按网格、横排或层叠自动排布 | `~80 ms` |
+| `moltskin-browser social <stage\|schedule\|fanout\|batch\|list\|run\|pause\|resume\|delete>` | 社媒日历媒体入库、单窗定时发帖、多窗错峰群发（`fanout`）与紧急暂停/恢复 | `~40–300 ms` |
+| `moltskin-browser install-skills [--with-mcp] [--toolset core\|full]` | 一键安装 `~/.local/bin/moltskin-browser`、配置用户 `PATH`，并向各大 Agent 注册 Skill + MCP | `~50 ms` |
+| `moltskin-browser install-mcp` / `moltskin-browser help [模块]` | 单独写入 MCP 配置或打印批处理脚本 API 速查（`profiles\|tabs\|inspect\|interact\|social\|util`） | `~20 ms` |
 
 **通用输出格式参数（`site` 命令）**：
 - `--format json`（默认）：结构化 JSON，最省 AI Token；
@@ -127,3 +139,15 @@
 | :--- | :--- | :--- | :--- |
 | `moltskin-browser site hn top` | 首页热榜（标题、分数、评论数、原链接） | 免登录 | **`~809ms`**（Fast API） |
 | `moltskin-browser site hn search "<词>"` | 历史与最新文章检索 | 免登录 | **`~755ms`**（Fast API） |
+
+### 11. Threads (`threads` / `th`) — 7 条
+| 命令 | 功能 | 登录要求 | 典型耗时（冷启动 / 复用） |
+| :--- | :--- | :--- | :--- |
+| `moltskin-browser site threads profile "@handle"` | 博主主页与近期 Threads 动态 | 可选登录 | `~3.5s` / `~1.4s` |
+| `moltskin-browser site threads search "<词>"` | 搜索话题动态（另含 `post`、`replies`、`reposts`、`recent`、`search_users`） | 需登录 1 次 | `~3.8s` / `~1.6s` |
+
+### 12. Facebook (`facebook` / `fb`) — 26 条
+| 命令 | 功能 | 登录要求 | 典型耗时（冷启动 / 复用） |
+| :--- | :--- | :--- | :--- |
+| `moltskin-browser site fb page "<主页名>"` | 公共主页动态、视频、Reels、活动与评价提取 | 可选登录 | `~3.8s` / `~1.5s` |
+| `moltskin-browser site fb search "<词>"` | 搜索帖子、主页、群组、Marketplace 与广告资料库（`ad_library` 等） | 需登录 1 次 | `~4.0s` / `~1.7s` |

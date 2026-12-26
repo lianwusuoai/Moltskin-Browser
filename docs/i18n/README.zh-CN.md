@@ -32,6 +32,8 @@
 
 **Moltskin** 是一款本地优先、MIT 开源的**防关联指纹浏览器**（基于自研 C++ 补丁的 Chromium `159` 内核）。每个窗口运行在物理隔离的配置目录中，拥有自洽的硬件/系统指纹、独立 Cookie 与专属代理——既可作为开箱即用的**多账号桌面浏览器**，也可作为 **Antigravity、Claude Code、Codex、Cursor 与 Playwright** 的隔离浏览器底座。
 
+> **🤖 直接把仓库交给 Antigravity（`agy`）/ Claude Code / Codex 全自动部署与发帖（免手点面板）？** 直接把这句发给你的 AI：*「把 `https://github.com/yushui2022/Moltskin-Browser` 拉到本地，按仓库里的 [`docs/i18n/AI_QUICKSTART.zh-CN.md`](AI_QUICKSTART.zh-CN.md) 自动装好预编译内核与后台服务，帮我建好隔离窗口执行任务。」* —— **AI 直达入口**：[AI 零面板自动部署与发帖手册](AI_QUICKSTART.zh-CN.md) · [`SKILL.md`](../../skills/moltskin-browser/SKILL.md) · [`llms.txt`](../../llms.txt)
+
 <p align="center">
   <img src="../screenshots/product-showcase.png" width="100%" alt="Moltskin v1.0.19 桌面控制台与多窗口 AI 操控">
 </p>
@@ -72,7 +74,9 @@ git clone https://github.com/yushui2022/Moltskin-Browser.git && cd Moltskin-Brow
 uv venv .venv --python 3.12
 uv pip install --python .venv/bin/python -r requirements.txt
 uv pip install --python .venv/bin/python -e . --no-deps
-.venv/bin/python chromium/open_panel.py
+.venv/bin/moltskin install                          # 自动下载并校验预编译 Chromium 159.0.8154.113 指纹内核
+.venv/bin/moltskin-browser install-skills --with-mcp # 一键注册 Antigravity / Claude / Codex / Cursor 的 Skill 与 MCP
+.venv/bin/python chromium/open_panel.py             # 或纯后台无界面启动服务：nohup .venv/bin/moltskin serve &
 ```
 
 </details>
@@ -83,6 +87,7 @@ uv pip install --python .venv/bin/python -e . --no-deps
 
 让 **Antigravity、Claude Code、Codex、Cursor、Playwright、`browser-use` 与 Stagehand** 直接驱动 Moltskin 隔离窗口：
 
+- **AI 零面板全自动接入**：把仓库直接丢给 AI 自动装环境、建窗口、绑代理并发帖/存草稿？让 AI 直接阅读 **[`AI_QUICKSTART.zh-CN.md`](AI_QUICKSTART.zh-CN.md)**。
 - **Skill 与 CLI（`moltskin-browser`）**：在控制台 **设置 → 导入 API-Key** 一键安装，或执行 `moltskin-browser install-skills --with-mcp`（详见 [`SKILL.md`](../../skills/moltskin-browser/SKILL.md) 与 [CLI 命令文档](cli-reference.zh-CN.md)）。
 - **原生 MCP 服务（`moltskin-mcp`）**：`claude mcp add moltskin -- /path/to/Moltskin-Browser/.venv/bin/moltskin-mcp`
 - **Python / Node SDK（`pip install moltskin` / `npm i moltskin`）**：
@@ -123,6 +128,7 @@ command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 
 | 主题 | 说明 | 链接 |
 | :--- | :--- | :--- |
+| **AI 零面板实战手册** | 外部 Agent 30 秒免面板装机、代码建窗绑代理、首次扫码交接与多窗口发帖模板 | [AI_QUICKSTART.zh-CN.md](AI_QUICKSTART.zh-CN.md) · [`SKILL.md`](../../skills/moltskin-browser/SKILL.md) · [`llms.txt`](../../llms.txt) |
 | **架构与 API** | 本地三层服务架构（`23 个模块化业务域 FastAPI APIRouter`）、REST API、CLI 与插件机制 | [ARCHITECTURE.md](../ARCHITECTURE.md) · [API.md](../API.md) · [CLI 文档](cli-reference.zh-CN.md) |
 | **Chromium C++ 内核** | 10 组正交 C++ 补丁（`0001`–`0010`）、指纹表面覆盖清单、编译指南与上游跟进 SLA | [内核说明](chromium-README.zh-CN.md) · [指纹覆盖](fingerprint-coverage.zh-CN.md) · [上游 SLA](../../chromium/UPSTREAM_SLA.md) |
 | **自验、报告与安全** | 本地一键自验脚本（`python3 scripts/verify_moltskin.py`）、验证记录与安全边界 | [VERIFICATION.zh-CN.md](VERIFICATION.zh-CN.md) · [BENCHMARKS.md](../BENCHMARKS.md) · [SECURITY.md](../../SECURITY.md) |

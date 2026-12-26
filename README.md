@@ -32,6 +32,8 @@
 
 **Moltskin** is a local-first, MIT open-source **anti-detect fingerprint browser** built on patched Chromium `159`. Each window runs in an isolated profile directory with its own coherent hardware/OS fingerprint, cookies, and proxy — designed both for **visual multi-account operations** and as a **profile-isolated browser for Antigravity, Claude Code, Codex, Cursor, and Playwright**.
 
+> **🤖 Using with Antigravity (`agy`), Claude Code, or Codex (Zero-GUI)?** Paste this prompt to your AI agent: *"Clone `https://github.com/yushui2022/Moltskin-Browser`, read [`docs/AI_QUICKSTART.md`](docs/AI_QUICKSTART.md) to install the prebuilt kernel & background daemon, and set up isolated browser profiles for my tasks."* — **AI Jump Links**: [AI Zero-GUI Quickstart & Posting Playbook](docs/AI_QUICKSTART.md) · [`SKILL.md`](skills/moltskin-browser/SKILL.md) · [`llms.txt`](llms.txt)
+
 <p align="center">
   <img src="docs/screenshots/product-showcase.png" width="100%" alt="Moltskin v1.0.19 desktop console and multi-window AI control">
 </p>
@@ -72,7 +74,9 @@ git clone https://github.com/yushui2022/Moltskin-Browser.git && cd Moltskin-Brow
 uv venv .venv --python 3.12
 uv pip install --python .venv/bin/python -r requirements.txt
 uv pip install --python .venv/bin/python -e . --no-deps
-.venv/bin/python chromium/open_panel.py
+.venv/bin/moltskin install                          # Download & SHA-256 verify prebuilt Chromium 159.0.8154.113 kernel
+.venv/bin/moltskin-browser install-skills --with-mcp # Register CLI + Skill + MCP for Antigravity / Claude / Codex / Cursor
+.venv/bin/python chromium/open_panel.py             # Or run headless daemon: nohup .venv/bin/moltskin serve &
 ```
 
 </details>
@@ -83,6 +87,7 @@ uv pip install --python .venv/bin/python -e . --no-deps
 
 Connect **Antigravity**, **Claude Code**, **Codex**, **Cursor**, **Playwright**, **`browser-use`**, or **Stagehand** to isolated Moltskin profiles:
 
+- **Zero-GUI AI Playbook**: Giving this repo directly to an AI agent to bootstrap, create profiles/proxies, and draft/publish posts? Point it to **[`docs/AI_QUICKSTART.md`](docs/AI_QUICKSTART.md)**.
 - **Skill & CLI (`moltskin-browser`)**: Install from **Settings → Import API-Key** or run `moltskin-browser install-skills --with-mcp` (see [`SKILL.md`](skills/moltskin-browser/SKILL.md) & [CLI Reference](docs/cli-reference.md)).
 - **MCP Server (`moltskin-mcp`)**: `claude mcp add moltskin -- /path/to/Moltskin-Browser/.venv/bin/moltskin-mcp`
 - **Python / Node SDK (`pip install moltskin` / `npm i moltskin`)**:
@@ -123,6 +128,7 @@ command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 
 | Topic | Summary | Links |
 | :--- | :--- | :--- |
+| **AI Agent Playbook** | Zero-GUI bootstrap, programmatic profile/proxy/2FA setup & multi-window posting templates | [docs/AI_QUICKSTART.md](docs/AI_QUICKSTART.md) · [`SKILL.md`](skills/moltskin-browser/SKILL.md) · [`llms.txt`](llms.txt) |
 | **Architecture & API** | 3-layer local service (`23 modular FastAPI domain APIRouters`), REST API, CLI & Open-Core plugins | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/API.md](docs/API.md) · [docs/cli-reference.md](docs/cli-reference.md) |
 | **Chromium C++ Kernel** | 10 orthogonal C++ patches (`0001`–`0010`), fingerprint surface map, build guide & upstream rebase SLA | [chromium/README.md](chromium/README.md) · [Coverage](chromium/fingerprint-coverage.md) · [SLA](chromium/UPSTREAM_SLA.md) |
 | **Verification & Security** | Local self-check (`python3 scripts/verify_moltskin.py`), verification reports, benchmarks & threat model | [docs/VERIFICATION.md](docs/VERIFICATION.md) · [docs/BENCHMARKS.md](docs/BENCHMARKS.md) · [SECURITY.md](SECURITY.md) |
