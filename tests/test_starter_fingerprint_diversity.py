@@ -84,12 +84,9 @@ def test_fresh_install_seeds_host_os_coherent_fingerprints_for_all_22_starter_pr
         if host_platform.family in ("macos", "windows"):
             assert r["chromium_webgl"] != ""
 
-        if r["id"].startswith("pf_starter_ai_") or r["id"] == "pf_default_gmail":
-            assert int(r["chromium_canvas_noise"]) == 0
-            assert int(r["chromium_audio_noise"]) == 0
-        else:
-            assert int(r["chromium_canvas_noise"]) == 1
-            assert int(r["chromium_audio_noise"]) == 1
+        # Issue #120: fresh install defaults to the stealth tier (Zero-Noise Pure Native) across all starter windows.
+        assert int(r["chromium_canvas_noise"]) == 0
+        assert int(r["chromium_audio_noise"]) == 0
 
         hw_signatures.add((r["chromium_webgl"], r["chromium_screen"], r["chromium_hardware_concurrency"]))
 
