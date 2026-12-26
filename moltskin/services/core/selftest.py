@@ -104,7 +104,11 @@ def run(profile: dict, proxy: dict | None = None) -> dict:
             chromium_platform=profile.get("chromium_platform") or "",
             chromium_webgl=profile.get("chromium_webgl") or "",
             canvas_noise_seed=chromium.canvas_noise_seed(profile_id) if profile.get("chromium_canvas_noise") else 0,
-            client_rects_noise_seed=chromium.client_rects_noise_seed(profile_id) if profile.get("chromium_canvas_noise") else 0,
+            client_rects_noise_seed=(
+                chromium.client_rects_noise_seed(profile_id)
+                if (profile.get("chromium_canvas_noise") or profile.get("chromium_audio_noise"))
+                else 0
+            ),
             audio_noise_seed=chromium.audio_noise_seed(profile_id) if profile.get("chromium_audio_noise") else 0,
             hardware_concurrency=int(profile.get("chromium_hardware_concurrency") or 0),
             device_memory=int(profile.get("chromium_device_memory") or 0),

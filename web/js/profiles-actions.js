@@ -289,6 +289,7 @@ $("batchMoreBtn")?.addEventListener("click", (e) => {
     <button data-batch-menu="module">${icon("layers")}设置所属模块</button>
     <button data-batch-menu="tags">${icon("tag")}批量改标签</button>
     <button data-batch-menu="startup">${icon("globe")}批量改启动网址（URL）</button>
+    <button data-batch-menu="noise">${icon("shield")}批量切换指纹噪声档位</button>
     <div class="sep"></div>
     <button data-batch-menu="warmup">${icon("cookie")}Cookie Robot 自动养号</button>
     <button data-batch-menu="clear-cache">${icon("bolt")}批量清理缓存（保留登录态）</button>
@@ -338,6 +339,7 @@ async function runBatch(action) {
   if (action === "module") return openModulePicker(ids);
   if (action === "tags" || action === "tag") return openBatchTagsModal(ids);
   if (action === "startup") return openBatchStartupModal(ids);
+  if (action === "noise") return openBatchNoiseModal(ids);
   if (action === "clear-cache") return runBatchClearCache(ids);
 
   if (action === "launch" || action === "stop") {
@@ -693,6 +695,96 @@ $("bsConfirmBtn")?.addEventListener("click", async (e) => {
     await refresh({ silent: true });
     renderList();
     toast(`已更新 ${res.ok} 个环境的启动页面`);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+let batchNoiseState = { ids: [], scope: "selected", tier: "stealth" };
+
+function syncBatchNoiseModalUi() {
+  const selLen = batchNoiseState.ids.length;
+  const totalLen = Math.max(selLen, Number(state.total || 0), (state.profiles || []).length);
+  for (const btn of ($("bnScopeBar")?.querySelectorAll("[data-bn-scope]") || [])) {
+    const active = btn.dataset.bnScope === batchNoiseState.scope;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  }
+  for (const btn of ($("bnTierBar")?.querySelectorAll("[data-bn-tier]") || [])) {
+    const active = btn.dataset.bnTier === batchNoiseState.tier;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  }
+  if ($("bnTargetSummary")) {
+    const targetCount = batchNoiseState.scope === "all" ? totalLen : selLen;
+    const tierLabel = batchNoiseState.tier === "stealth" ? "高敏风控（无噪声）" : "多号强隔离（开噪声）";
+    $("bnTargetSummary").textContent =
+      `将${batchNoiseState.scope === "all" ? `全部存量环境（约 ${targetCount} 个）` : `已勾选的 ${selLen} 个环境`}统一设为「${tierLabel}」，Cookie 与登录态完全保留。`;
+  }
+}
+
+function openBatchNoiseModal(ids) {
+  batchNoiseState = { ids: [...ids], scope: "selected", tier: "stealth" };
+  if ($("bnSyncDefault")) $("bnSyncDefault").checked = true;
+  syncBatchNoiseModalUi();
+  openModal("batchNoiseMask", $("bnConfirmBtn"));
+}
+
+$("bnScopeBar")?.querySelectorAll("[data-bn-scope]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    batchNoiseState.scope = btn.dataset.bnScope === "all" ? "all" : "selected";
+    syncBatchNoiseModalUi();
+  });
+});
+
+$("bnTierBar")?.querySelectorAll("[data-bn-tier]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    batchNoiseState.tier = btn.dataset.bnTier === "isolation" ? "isolation" : "stealth";
+    syncBatchNoiseModalUi();
+  });
+});
+
+$("bnConfirmBtn")?.addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  const applyAll = batchNoiseState.scope === "all";
+  const noiseMode = batchNoiseState.tier;
+  const enableNoise = noiseMode === "isolation";
+  btn.disabled = true;
+  try {
+    const res = applyAll
+      ? await api("/profiles/batch", {
+          method: "POST",
+          body: JSON.stringify({ action: "noise", ids: ["*"], apply_all: true, noise_mode: noiseMode }),
+        })
+      : await postProfilesBatch("noise", batchNoiseState.ids, { noise_mode: noiseMode });
+    if ($("bnSyncDefault")?.checked) {
+      const curDefs = (settingsCache && settingsCache.profile_defaults) || {};
+      const updatedSettings = await api("/settings", {
+        method: "PUT",
+        body: JSON.stringify({
+          profile_defaults: {
+            ...curDefs,
+            chromium_canvas_noise: enableNoise,
+            chromium_audio_noise: enableNoise,
+          },
+        }),
+      });
+      settingsCache = updatedSettings;
+      if (typeof hydrateProfileDefaultsForm === "function") {
+        hydrateProfileDefaultsForm(updatedSettings.profile_defaults || {}, state.engine);
+      }
+    }
+    closeModal("batchNoiseMask");
+    state.selected.clear();
+    await refresh({ silent: true });
+    renderList();
+    const tierName = enableNoise ? "多号强隔离（开噪声）" : "高敏风控（无噪声）";
+    const runSuffix = Number(res?.running_affected || 0) > 0
+      ? `（其中 ${res.running_affected} 个运行中窗口将在下次重启后生效）`
+      : "";
+    toast(`已将 ${res?.ok || 0} 个环境切换为「${tierName}」${runSuffix}`);
   } catch (err) {
     toast(err.message, true);
   } finally {

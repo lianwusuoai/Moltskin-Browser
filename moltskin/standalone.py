@@ -429,7 +429,11 @@ def launch_browser(
             canvas_noise_seed=(
                 int(fp.get("canvas_noise_seed") or 0) if fp.get("chromium_canvas_noise") else 0
             ),
-            client_rects_noise_seed=int(fp.get("client_rects_noise_seed") or 0),
+            client_rects_noise_seed=(
+                int(fp.get("client_rects_noise_seed") or 0)
+                if (fp.get("chromium_canvas_noise") or fp.get("chromium_audio_noise"))
+                else 0
+            ),
             audio_noise_seed=(
                 int(fp.get("audio_noise_seed") or 0) if fp.get("chromium_audio_noise") else 0
             ),

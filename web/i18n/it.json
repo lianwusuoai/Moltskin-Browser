@@ -5795,7 +5795,13 @@
     "，当前支持 1 至": ", attualmente supporta da 1 a",
     "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", seleziona la stessa versione principale o una successiva. Crea un nuovo profilo per testare kernel precedenti.",
     "免插件 · 跟随窗口代理 · 右键或地址栏一键整页翻译": "No extension · Follows profile proxy · Native right-click & address-bar translate",
-    "自动跟随当前窗口代理并本地缓存去重，防止真实 IP 泄露": "Routes via each profile's proxy with local SQLite cache to prevent host IP leaks"
+    "自动跟随当前窗口代理并本地缓存去重，防止真实 IP 泄露": "Routes via each profile's proxy with local SQLite cache to prevent host IP leaks",
+    "批量切换指纹噪声档位": "Cambia livello di rumore impronta in blocco",
+    "应用范围": "Ambito di applicazione",
+    "仅已选环境": "Solo profili selezionati",
+    "全部存量环境": "Tutti i profili esistenti",
+    "同步设为新建窗口默认档位": "Imposta anche come livello predefinito per le nuove finestre",
+    "同步应用到全部存量窗口": "Applica a tutte le finestre esistenti"
   },
   "tpl": [
     [

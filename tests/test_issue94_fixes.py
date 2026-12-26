@@ -140,9 +140,9 @@ def test_issue94_amd_780m_1900_preset_and_windows_19_0_0_coherence(tmp_path, mon
 
 
 def test_issue94_client_rects_noise_decoupled_from_canvas_noise(tmp_path, monkeypatch):
-    """#94-4: Disabling Canvas noise must still keep ClientRects noise active in launcher.py."""
+    """#94-4 & #119: Disabling Canvas noise alone keeps ClientRects active with Audio noise; full Stealth disables all three."""
     source = Path(launcher.__file__).read_text(encoding="utf-8")
-    assert 'client_rects_noise_seed=chromium.client_rects_noise_seed(profile["id"]),' in source
+    assert 'if (profile["chromium_canvas_noise"] or profile["chromium_audio_noise"])' in source
 
     _stub_chromium_build(
         tmp_path,
@@ -159,6 +159,19 @@ def test_issue94_client_rects_noise_decoupled_from_canvas_noise(tmp_path, monkey
     )
     assert not any(a.startswith("--moltskin-canvas-noise=") for a in args)
     assert f"--moltskin-client-rects-noise={rects_seed}" in args
+
+    # Issue #119: True High-Risk Stealth (canvas=0, rects=0, audio=0) emits zero noise flags
+    stealth_args, _ = chromium.prepare_launch(
+        tmp_path / "pure_stealth",
+        "standard",
+        True,
+        canvas_noise_seed=0,
+        client_rects_noise_seed=0,
+        audio_noise_seed=0,
+    )
+    assert not any(a.startswith("--moltskin-canvas-noise=") for a in stealth_args)
+    assert not any(a.startswith("--moltskin-client-rects-noise=") for a in stealth_args)
+    assert not any(a.startswith("--moltskin-audio-noise=") for a in stealth_args)
 
 
 def test_issue94_patch_invariants():

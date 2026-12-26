@@ -5795,7 +5795,13 @@
     "，当前支持 1 至": ", şu anda 1 ila",
     "，请选择同一主版本或更高版本。测试旧内核时请新建环境。": ", aynı ana sürümü veya daha yenisini seçin. Eski çekirdekleri test etmek için yeni bir profil oluşturun.",
     "免插件 · 跟随窗口代理 · 右键或地址栏一键整页翻译": "No extension · Follows profile proxy · Native right-click & address-bar translate",
-    "自动跟随当前窗口代理并本地缓存去重，防止真实 IP 泄露": "Routes via each profile's proxy with local SQLite cache to prevent host IP leaks"
+    "自动跟随当前窗口代理并本地缓存去重，防止真实 IP 泄露": "Routes via each profile's proxy with local SQLite cache to prevent host IP leaks",
+    "批量切换指纹噪声档位": "Parmak İzi Gürültü Seviyesini Toplu Değiştir",
+    "应用范围": "Uygulama Kapsamı",
+    "仅已选环境": "Yalnızca Seçili Profiller",
+    "全部存量环境": "Mevcut Tüm Profiller",
+    "同步设为新建窗口默认档位": "Yeni pencereler için varsayılan seviye olarak da ayarla",
+    "同步应用到全部存量窗口": "Mevcut Tüm Pencerelere Uygula"
   },
   "tpl": [
     [

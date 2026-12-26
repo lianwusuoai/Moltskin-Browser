@@ -1369,6 +1369,42 @@
   </div>
 </dialog>
 
+<!-- 批量切换指纹噪声档位弹窗 -->
+<dialog class="mask" id="batchNoiseMask" aria-labelledby="batchNoiseTitle">
+  <div class="modal" style="width:min(490px, 95vw)">
+    <div class="head">
+      <span id="batchNoiseTitle">批量切换指纹噪声档位</span>
+      <button class="x" data-close="batchNoiseMask" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="body single" style="display:flex;flex-direction:column;gap:14px">
+      <div class="hint" id="bnTargetSummary"></div>
+      <div class="field">
+        <label>应用范围</label>
+        <div class="cx-seg" id="bnScopeBar" role="group" aria-label="应用范围">
+          <button type="button" class="cx-seg-btn active" data-bn-scope="selected"><span id="bnScopeSelLabel">仅已选环境</span></button>
+          <button type="button" class="cx-seg-btn" data-bn-scope="all"><span id="bnScopeAllLabel">全部存量环境</span></button>
+        </div>
+      </div>
+      <div class="field">
+        <label>默认指纹噪声档位</label>
+        <div class="cx-seg" id="bnTierBar" role="group" aria-label="默认指纹噪声档位">
+          <button type="button" class="cx-seg-btn active" data-bn-tier="stealth">高敏风控（推荐 · 无噪声）</button>
+          <button type="button" class="cx-seg-btn" data-bn-tier="isolation">多号强隔离（开噪声）</button>
+        </div>
+        <span class="hint" style="margin-top:6px">高敏风控保持原生 Canvas/Audio 渲染，可避开 FingerprintJS Pro / 支付 / 广告风控的 ML 噪声评分；多号强隔离会为同机多号叠加像素与音频微扰防哈希关联。</span>
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px">
+        <input type="checkbox" id="bnSyncDefault" checked>
+        <span>同步设为新建窗口默认档位</span>
+      </label>
+    </div>
+    <div class="foot">
+      <button class="btn" data-close="batchNoiseMask">取消</button>
+      <button class="btn primary" id="bnConfirmBtn">保存设置</button>
+    </div>
+  </div>
+</dialog>
+
 <!-- 文本输入弹窗 -->
 <dialog class="mask" id="promptMask" aria-labelledby="promptTitle">
   <div class="modal" style="width:420px">

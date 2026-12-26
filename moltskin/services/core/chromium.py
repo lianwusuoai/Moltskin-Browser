@@ -479,6 +479,18 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
         if effective_window_size:
             args.append("--window-size=" + effective_window_size.replace("x", ","))
         args.append("--" + SCREEN_METRICS_CAPABILITY + "=" + screen_value)
+        # On v118+ kernels (where LocalFrame::DevicePixelRatio strips host_dsf via
+        # WindowToViewportScalar without double-multiplying), align Chromium's compositor
+        # & Blink LayoutZoomFactor / CoreText subpixel quantization to the spoofed DPR
+        # so devicePixelRatio never contradicts actual subpixel layout on FingerprintJS Pro.
+        if SPEECH_FACTORY_ONLY_CAPABILITY in capabilities and "@" in chromium_screen:
+            dpr_token = chromium_screen.split("@", 1)[1].split("|", 1)[0].strip()
+            try:
+                dpr_num = float(dpr_token)
+            except ValueError:
+                dpr_num = 0.0
+            if 0.5 <= dpr_num <= 4.0:
+                args.append(f"--force-device-scale-factor={dpr_token}")
     elif effective_window_size:
         args.append("--window-size=" + effective_window_size.replace("x", ","))
     if chromium_platform:

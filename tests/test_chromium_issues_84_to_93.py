@@ -446,7 +446,10 @@ def test_issue93_font_filter_locale_linkage_and_mobile_isolation():
         let localOk = false;
         try {
           const face = new FontFace(f, `local("${f}")`);
-          await face.load();
+          await Promise.race([
+            face.load(),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('font_timeout')), 300)),
+          ]);
           localOk = face.status === 'loaded';
         } catch (_) {}
         out[f] = localOk || (w(f) !== mono);

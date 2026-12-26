@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Mapping
+import ctypes
 from datetime import datetime, timedelta, timezone
+import functools
 import json
 import os
 import random
@@ -950,6 +952,54 @@ def _host_is_windows_11() -> bool:
     return False
 
 
+@functools.lru_cache(maxsize=1)
+def _host_display_scale_factor() -> float | None:
+    """Detect the primary physical monitor DPR on macOS/Windows so same-OS presets
+    default to matching display scale (keeping desktop Chrome UI crisp at native 1x/2x)."""
+    if os.getenv("PYTEST_CURRENT_TEST"):
+        return None
+    try:
+        if host_platform.family == "macos":
+            cg = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+            cg.CGMainDisplayID.restype = ctypes.c_uint32
+            cg.CGDisplayCopyDisplayMode.argtypes = [ctypes.c_uint32]
+            cg.CGDisplayCopyDisplayMode.restype = ctypes.c_void_p
+            cg.CGDisplayModeGetWidth.argtypes = [ctypes.c_void_p]
+            cg.CGDisplayModeGetWidth.restype = ctypes.c_size_t
+            cg.CGDisplayModeGetPixelWidth.argtypes = [ctypes.c_void_p]
+            cg.CGDisplayModeGetPixelWidth.restype = ctypes.c_size_t
+            cg.CGDisplayModeRelease.argtypes = [ctypes.c_void_p]
+            cg.CGDisplayModeRelease.restype = None
+            mode = cg.CGDisplayCopyDisplayMode(cg.CGMainDisplayID())
+            if not mode:
+                return None
+            try:
+                lw = int(cg.CGDisplayModeGetWidth(mode) or 0)
+                pw = int(cg.CGDisplayModeGetPixelWidth(mode) or 0)
+            finally:
+                cg.CGDisplayModeRelease(mode)
+            if lw > 0 and pw > 0:
+                return round(pw / lw, 2)
+        elif host_platform.family == "windows":
+            user32 = getattr(ctypes, "windll", None)
+            if user32 is not None and hasattr(user32, "user32"):
+                dpi = int(user32.user32.GetDpiForSystem() or 0)
+                if dpi > 0:
+                    return round(dpi / 96.0, 2)
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+def _screen_dpr(screen_spec: str) -> float | None:
+    if "@" not in screen_spec:
+        return None
+    try:
+        return round(float(screen_spec.split("@", 1)[1].split("|", 1)[0].strip()), 2)
+    except ValueError:
+        return None
+
+
 def _pick_weighted_platform(rng: random.Random, template: dict[str, Any]) -> str:
     choices = template.get("platform_choices")
     if not choices:
@@ -1146,6 +1196,16 @@ def generate_chromium_preset(
         ]
         if win11_only:
             candidates = win11_only
+    if not cross_os and target_os in ("macos", "windows"):
+        host_dpr = _host_display_scale_factor()
+        if host_dpr is not None:
+            dpr_matched = [
+                item for item in candidates
+                if (_screen_dpr(str(item[0].get("chromium_screen") or "")) or 0.0)
+                and abs((_screen_dpr(str(item[0].get("chromium_screen") or "")) or 0.0) - host_dpr) < 0.06
+            ]
+            if dpr_matched:
+                candidates = dpr_matched
     if min_window_size and "x" in min_window_size:
         try:
             req_w, req_h = (int(x) for x in min_window_size.strip().split("x", 1))

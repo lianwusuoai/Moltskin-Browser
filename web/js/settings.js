@@ -968,6 +968,50 @@ $("pdSaveBtn")?.addEventListener("click", async () => {
   }
 });
 
+$("pdApplyNoiseAllBtn")?.addEventListener("click", async () => {
+  const btn = $("pdApplyNoiseAllBtn");
+  const c = Boolean($("pdCanvasNoise")?.checked);
+  const a = Boolean($("pdAudioNoise")?.checked);
+  const tierText = (!c && !a)
+    ? "高敏风控（无噪声）"
+    : (c && a)
+      ? "多号强隔离（开噪声）"
+      : `自定义噪声（Canvas: ${c ? "开" : "关"} / Audio: ${a ? "开" : "关"}）`;
+  const ok = await askConfirm({
+    title: "批量切换指纹噪声档位",
+    text: `确定将当前选定的 <b>${tierText}</b> 同步应用到<b>全部存量窗口</b>（并保存为今后新建窗口默认值）？<br><span class="muted">各环境的 Cookie、登录态、硬件画像与代理配置将 100% 保留；正在运行中的窗口将在下次重启后生效。</span>`,
+    okText: "立即同步应用",
+  });
+  if (!ok) return;
+  btn.disabled = true;
+  try {
+    const savedSettings = await api("/settings", {
+      method: "PUT",
+      body: JSON.stringify({ profile_defaults: collectProfileDefaultsForm() }),
+    });
+    settingsCache = savedSettings;
+    hydrateProfileDefaultsForm(savedSettings.profile_defaults || {}, state.engine);
+    const batchPayload = (!c && !a)
+      ? { action: "noise", ids: ["*"], apply_all: true, noise_mode: "stealth" }
+      : (c && a)
+        ? { action: "noise", ids: ["*"], apply_all: true, noise_mode: "isolation" }
+        : { action: "noise", ids: ["*"], apply_all: true, chromium_canvas_noise: c, chromium_audio_noise: a };
+    const res = await api("/profiles/batch", {
+      method: "POST",
+      body: JSON.stringify(batchPayload),
+    });
+    if (typeof refresh === "function") await refresh({ silent: true });
+    const runSuffix = Number(res?.running_affected || 0) > 0
+      ? `（其中 ${res.running_affected} 个运行中窗口将在下次重启后生效）`
+      : "";
+    toast(`已将全部 ${res?.ok || 0} 个存量环境同步为「${tierText}」${runSuffix}`);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 $("pdResetBtn")?.addEventListener("click", async () => {
   const btn = $("pdResetBtn");
   btn.disabled = true;

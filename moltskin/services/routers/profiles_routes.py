@@ -1098,17 +1098,31 @@ def clear_today_profile_daily_checks(request: Request, payload: dict[str, Any] |
 
 @router.post("/api/v1/profiles/batch")
 def batch_profiles(payload: BatchRequest, request: Request):
-    ok_acl, acl_code, acl_msg = security.check_profile_acl(getattr(request.state, "auth", None), payload.ids)
-    if not ok_acl:
-        raise HTTPException(403, detail={"code": acl_code, "message": acl_msg, "required_scope": "profile-acl"})
+    auth_ctx = getattr(request.state, "auth", None)
+    if payload.apply_all and payload.action == "noise":
+        allowed = security.allowed_profile_ids_for_auth(auth_ctx)
+        if allowed:
+            raise HTTPException(
+                403,
+                detail={
+                    "code": "PROFILE_ACL_DENIED",
+                    "message": "受限范围的访问令牌不支持全量存量环境修改，请显式传入授权范围内的环境 ID",
+                    "required_scope": "profile-acl",
+                },
+            )
+    else:
+        ok_acl, acl_code, acl_msg = security.check_profile_acl(auth_ctx, payload.ids)
+        if not ok_acl:
+            raise HTTPException(403, detail={"code": acl_code, "message": acl_msg, "required_scope": "profile-acl"})
     action = payload.action
-    if action not in ("launch", "stop", "delete", "trash", "move", "module", "tag", "startup"):
+    if action not in ("launch", "stop", "delete", "trash", "move", "module", "tag", "startup", "noise"):
         raise HTTPException(422, detail={"code": "INVALID_ACTION", "message": "不支持的操作"})
     max_batch = 500 if action in ("launch", "stop") else 5000
-    if len(payload.ids) > max_batch:
+    if not payload.apply_all and len(payload.ids) > max_batch:
         raise HTTPException(422, detail={"code": "BATCH_TOO_LARGE", "message": f"一次最多操作 {max_batch} 个环境"})
 
     results: list[dict[str, Any]] = []
+    running_affected = 0
 
     if action == "launch":
         workers = max(1, int(db.get_setting("batch_concurrency", 5)))
@@ -1236,6 +1250,87 @@ def batch_profiles(payload: BatchRequest, request: Request):
                         "error": {"code": "PROFILE_NOT_FOUND", "message": "环境不存在或已移除"},
                     })
 
+    elif action == "noise":
+        if payload.noise_mode == "stealth":
+            target_canvas: int | None = 0
+            target_audio: int | None = 0
+        elif payload.noise_mode == "isolation":
+            target_canvas = 1
+            target_audio = 1
+        elif payload.chromium_canvas_noise is not None or payload.chromium_audio_noise is not None:
+            target_canvas = int(bool(payload.chromium_canvas_noise)) if payload.chromium_canvas_noise is not None else None
+            target_audio = int(bool(payload.chromium_audio_noise)) if payload.chromium_audio_noise is not None else None
+        else:
+            raise HTTPException(
+                422,
+                detail={
+                    "code": "INVALID_NOISE_MODE",
+                    "message": "请指定 noise_mode（stealth / isolation）或噪声开关字段",
+                },
+            )
+        enabling_any_noise = bool(target_canvas) or bool(target_audio)
+        ts_now = db.now()
+        with db.session() as conn:
+            active_pids = {
+                str(r["profile_id"])
+                for r in conn.execute(
+                    "SELECT DISTINCT profile_id FROM sessions WHERE state IN ('starting','running','stopping')"
+                ).fetchall()
+            }
+            if payload.apply_all:
+                rows = conn.execute(
+                    "SELECT id, status, chromium_canvas_noise, chromium_audio_noise FROM profiles ORDER BY created_at ASC"
+                ).fetchall()
+                for row in rows:
+                    pid = str(row["id"])
+                    if pid == "pf_default_personal" and enabling_any_noise:
+                        continue
+                    next_c = target_canvas if target_canvas is not None else int(row["chromium_canvas_noise"] or 0)
+                    next_a = target_audio if target_audio is not None else int(row["chromium_audio_noise"] or 0)
+                    conn.execute(
+                        "UPDATE profiles SET chromium_canvas_noise=?, chromium_audio_noise=?, updated_at=? WHERE id=?",
+                        (next_c, next_a, ts_now, pid),
+                    )
+                    is_run = row["status"] == "running" or pid in active_pids
+                    if is_run:
+                        running_affected += 1
+                    results.append({"id": pid, "ok": True, "affected": 1, "running": is_run})
+            else:
+                for profile_id in payload.ids:
+                    row = conn.execute(
+                        "SELECT id, status, chromium_canvas_noise, chromium_audio_noise FROM profiles WHERE id=?",
+                        (profile_id,),
+                    ).fetchone()
+                    if row is None:
+                        results.append({
+                            "id": profile_id,
+                            "ok": False,
+                            "affected": 0,
+                            "error": {"code": "PROFILE_NOT_FOUND", "message": "环境不存在或已移除"},
+                        })
+                        continue
+                    if profile_id == "pf_default_personal" and enabling_any_noise:
+                        results.append({
+                            "id": profile_id,
+                            "ok": False,
+                            "affected": 0,
+                            "error": {
+                                "code": "PERSONAL_BROWSER_NO_NOISE",
+                                "message": "个人主浏览器始终保持纯净原生无噪声模式",
+                            },
+                        })
+                        continue
+                    next_c = target_canvas if target_canvas is not None else int(row["chromium_canvas_noise"] or 0)
+                    next_a = target_audio if target_audio is not None else int(row["chromium_audio_noise"] or 0)
+                    conn.execute(
+                        "UPDATE profiles SET chromium_canvas_noise=?, chromium_audio_noise=?, updated_at=? WHERE id=?",
+                        (next_c, next_a, ts_now, profile_id),
+                    )
+                    is_run = row["status"] == "running" or profile_id in active_pids
+                    if is_run:
+                        running_affected += 1
+                    results.append({"id": profile_id, "ok": True, "affected": 1, "running": is_run})
+
     elif action == "trash":
         for profile_id in payload.ids:
             try:
@@ -1250,12 +1345,23 @@ def batch_profiles(payload: BatchRequest, request: Request):
 
     ok_count = sum(1 for r in results if r["ok"])
     failed_items = [r for r in results if not r["ok"]]
-    db.log("profiles.batch", None, {"action": action, "count": len(payload.ids), "ok": ok_count, "failed": len(failed_items)})
+    db.log(
+        "profiles.batch",
+        None,
+        {
+            "action": action,
+            "count": len(results) if payload.apply_all else len(payload.ids),
+            "ok": ok_count,
+            "failed": len(failed_items),
+            "apply_all": bool(payload.apply_all),
+        },
+    )
     return {
         "data": {
             "results": results,
             "ok": ok_count,
             "affected": ok_count,
+            "running_affected": running_affected,
             "failed": len(failed_items),
             "failed_ids": [r["id"] for r in failed_items],
         }

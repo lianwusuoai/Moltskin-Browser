@@ -375,9 +375,12 @@
               <div class="field">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
                   <label style="margin:0">默认指纹噪声档位</label>
-                  <div class="cx-seg" id="pdNoiseTierBar" role="group" aria-label="默认指纹噪声档位">
-                    <button type="button" class="cx-seg-btn active" data-pd-noise-tier="stealth">高敏风控（推荐 · 无噪声）</button>
-                    <button type="button" class="cx-seg-btn" data-pd-noise-tier="isolation">多号强隔离（开噪声）</button>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <div class="cx-seg" id="pdNoiseTierBar" role="group" aria-label="默认指纹噪声档位">
+                      <button type="button" class="cx-seg-btn active" data-pd-noise-tier="stealth">高敏风控（推荐 · 无噪声）</button>
+                      <button type="button" class="cx-seg-btn" data-pd-noise-tier="isolation">多号强隔离（开噪声）</button>
+                    </div>
+                    <button type="button" class="btn small" id="pdApplyNoiseAllBtn">同步应用到全部存量窗口</button>
                   </div>
                 </div>
                 <span class="hint">高敏风控保持原生 Canvas/Audio 渲染，可避开 FingerprintJS Pro / 支付 / 广告风控的 ML 噪声评分；多号强隔离会为同机多号叠加像素与音频微扰防哈希关联。</span>

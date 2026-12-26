@@ -189,6 +189,10 @@ class BatchRequest(JobBatchRequest):
     tag_mode: Literal["replace", "append", "clear"] = "replace"
     startup_page: StartupPage | None = None
     startup_urls: Annotated[list[str], AfterValidator(config.validate_startup_urls)] | None = None
+    noise_mode: Literal["stealth", "isolation"] | None = None
+    chromium_canvas_noise: bool | None = None
+    chromium_audio_noise: bool | None = None
+    apply_all: bool = False
 
 
 class ProfileReorderRequest(BaseModel):
