@@ -321,7 +321,14 @@ def prepare_launch(profile_dir: Path, local_fonts: str, headless: bool, *,
         ]
         if native_translate_enabled and native_translate_security_origin:
             tr_port = urlsplit(native_translate_security_origin).port
-            if tr_port and 1 <= int(tr_port) <= 65535 and str(tr_port) not in allow_ports:
+            # Never auto-add the main control panel port (config.PORT, default 8765) to the
+            # browser-wide port-scan allowlist — Native Translate runs on an isolated ephemeral port.
+            if (
+                tr_port
+                and 1 <= int(tr_port) <= 65535
+                and int(tr_port) != int(config.PORT)
+                and str(tr_port) not in allow_ports
+            ):
                 allow_ports.append(str(tr_port))
         if allow_ports:
             args.append(f"--{PORT_SCAN_PROTECTION_CAPABILITY}={','.join(allow_ports)}")

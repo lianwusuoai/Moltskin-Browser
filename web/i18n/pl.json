@@ -5801,7 +5801,9 @@
     "仅已选环境": "Tylko wybrane profile",
     "全部存量环境": "Wszystkie istniejące profile",
     "同步设为新建窗口默认档位": "Ustaw także jako domyślny dla nowych okien",
-    "同步应用到全部存量窗口": "Zastosuj do wszystkich istniejących okien"
+    "同步应用到全部存量窗口": "Zastosuj do wszystkich istniejących okien",
+    "代理出口归属在线补查": "Dodatkowe sprawdzanie ASN online dla wyjściowego IP proxy",
+    "默认关闭（仅使用代理隧道探测结果与本地离线 MMDB 识别机房/家宽）；开启后仅在缺少 ASN 时经该代理自身 HTTPS 通道补查，绝不本机直连": "Domyślnie wyłączone (używa wyłącznie odpowiedzi z tunelu proxy oraz lokalnej bazy offline MMDB do rozpoznania datacenter/łącza domowego); po włączeniu pobiera brakujący ASN przez HTTPS wyłącznie przez to samo proxy, nigdy bezpośrednio z IP hosta"
   },
   "tpl": [
     [

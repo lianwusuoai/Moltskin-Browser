@@ -306,14 +306,15 @@ def resolve_ip_locale(
         tz = tz or ip_tz
 
     if not country and not proxy_exit_ip and (allow_cached_direct_ip or allow_live_direct_ip):
+        can_live_probe = allow_live_direct_ip and bool(db.get_setting("direct_ip_probe_enabled", True))
         direct = proxy_checker.cached_direct_ip(max_age=direct_cache_max_age)
         if not direct and allow_stale_direct_ip:
             stale = proxy_checker.cached_direct_ip(max_age=1800.0)
             if stale:
                 direct = stale
-                if allow_live_direct_ip:
+                if can_live_probe:
                     proxy_checker.warm_direct_ip_async(channel="ipinfo")
-        if not direct and allow_live_direct_ip and not proxy_checker.has_fresh_direct_ip_failure(channel="ipinfo"):
+        if not direct and can_live_probe and not proxy_checker.has_fresh_direct_ip_failure(channel="ipinfo"):
             try:
                 probed = proxy_checker.check_direct_ip(
                     channel="ipinfo",

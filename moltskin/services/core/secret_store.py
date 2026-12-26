@@ -41,6 +41,7 @@ DPAPI_PREFIX = "dpapi:v1:"
 _PORTABLE_COOKIE_FILENAMES = (
     "moltskin-portable-cookies.enc",
     "moltskin-pending-session-cookies.enc",
+    "moltskin-quarantined-cookies.enc",
 )
 _KEY_CACHE_LOCK = RLock()
 _KEY_CACHE: dict[tuple[str, str], bytes] = {}
@@ -466,8 +467,10 @@ def _first_encrypted_sample_in_db(conn) -> str | None:
     tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     queries = [
         ("proxies", "SELECT password FROM proxies WHERE password LIKE 'enc:v1:%' LIMIT 1"),
+        ("proxies", "SELECT refresh_url FROM proxies WHERE refresh_url LIKE 'enc:v1:%' LIMIT 1"),
         ("profiles", "SELECT account_password FROM profiles WHERE account_password LIKE 'enc:v1:%' LIMIT 1"),
         ("profiles", "SELECT totp_secret FROM profiles WHERE totp_secret LIKE 'enc:v1:%' LIMIT 1"),
+        ("profiles", "SELECT email_oauth_enc FROM profiles WHERE email_oauth_enc LIKE 'enc:v1:%' LIMIT 1"),
         ("vault_items", "SELECT password_enc FROM vault_items WHERE password_enc LIKE 'enc:v1:%' LIMIT 1"),
         ("vault_items", "SELECT totp_secret_enc FROM vault_items WHERE totp_secret_enc LIKE 'enc:v1:%' LIMIT 1"),
     ]
@@ -500,6 +503,156 @@ def _first_encrypted_sample_in_db(conn) -> str | None:
     return None
 
 
+def _discover_profile_dirs() -> list[Path]:
+    """Discover all profile directories (standard ``DATA_DIR/profiles/*`` + DB ``user_data_dir`` paths)."""
+    import json
+
+    seen: set[Path] = set()
+    dirs: list[Path] = []
+
+    def _add(candidate: Path) -> None:
+        try:
+            if candidate.is_symlink() or not candidate.is_dir():
+                return
+            resolved = candidate.resolve()
+        except OSError:
+            return
+        if resolved not in seen:
+            seen.add(resolved)
+            dirs.append(candidate)
+
+    for root in (config.PROFILES_DIR, config.DATA_DIR / "profiles"):
+        try:
+            if root.is_dir() and not root.is_symlink():
+                for entry in sorted(root.iterdir()):
+                    _add(entry)
+        except OSError:
+            pass
+
+    if config.DB_PATH.is_file():
+        from . import db
+
+        try:
+            with db.session() as conn:
+                tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if "profiles" in tables:
+                    for row in conn.execute("SELECT id, user_data_dir FROM profiles").fetchall():
+                        try:
+                            _add(config.stored_profile_directory(str(row["id"]), row["user_data_dir"]))
+                        except (ValueError, OSError, RuntimeError):
+                            continue
+                if "trashed_profiles" in tables:
+                    for row in conn.execute("SELECT id, profile_json FROM trashed_profiles").fetchall():
+                        try:
+                            parsed = json.loads(row["profile_json"] or "{}")
+                            udd = parsed.get("user_data_dir") if isinstance(parsed, dict) else None
+                            _add(config.stored_profile_directory(str(row["id"]), udd))
+                        except (ValueError, OSError, RuntimeError, TypeError):
+                            continue
+        except sqlite3.Error:
+            pass
+    return dirs
+
+
+def _first_encrypted_cookie_sample() -> str | None:
+    """Return any single ``enc:v1:...`` ciphertext stored in a profile ``.enc`` cookie file."""
+    for pdir in _discover_profile_dirs():
+        for fname in _PORTABLE_COOKIE_FILENAMES:
+            snap = pdir / fname
+            if not snap.is_file() or snap.is_symlink():
+                continue
+            try:
+                raw = snap.read_text(encoding="utf-8").strip()
+            except OSError:
+                continue
+            if is_encrypted(raw):
+                return raw
+    return None
+
+
+def _can_decrypt_token(token: str, key: bytes) -> bool:
+    if not is_encrypted(token):
+        return False
+    try:
+        Fernet(key).decrypt(token[len(PREFIX):].encode("ascii"))
+        return True
+    except (InvalidToken, ValueError, TypeError):
+        return False
+
+
+def _reconcile_cookie_files_for_key(winning_key: bytes, other_key: bytes | None = None) -> None:
+    """Ensure every profile ``.enc`` cookie file is encrypted with ``winning_key`` and clean staging files."""
+    for pdir in _discover_profile_dirs():
+        for fname in _PORTABLE_COOKIE_FILENAMES:
+            target = pdir / fname
+            tmp_path = pdir / f"{fname}.rotate-tmp"
+            bak_path = pdir / f"{fname}.pre-rotate.bak"
+            try:
+                cur_text = target.read_text(encoding="utf-8").strip() if (target.is_file() and not target.is_symlink()) else ""
+            except OSError:
+                cur_text = ""
+
+            if cur_text and _can_decrypt_token(cur_text, winning_key):
+                pass
+            elif tmp_path.is_file() and not tmp_path.is_symlink():
+                try:
+                    tmp_text = tmp_path.read_text(encoding="utf-8").strip()
+                    if tmp_text and _can_decrypt_token(tmp_text, winning_key):
+                        os.replace(tmp_path, target)
+                        cur_text = tmp_text
+                except OSError:
+                    pass
+
+            if (not cur_text or not _can_decrypt_token(cur_text, winning_key)) and other_key is not None:
+                for src in (target, bak_path):
+                    if not src.is_file() or src.is_symlink():
+                        continue
+                    try:
+                        src_text = src.read_text(encoding="utf-8").strip()
+                    except OSError:
+                        continue
+                    if src_text and _can_decrypt_token(src_text, other_key):
+                        plain = Fernet(other_key).decrypt(src_text[len(PREFIX):].encode("ascii")).decode("utf-8")
+                        reenc = encrypt(plain, key=winning_key)
+                        if reenc:
+                            _write_atomic_bytes(target, reenc.encode("utf-8"))
+                        break
+
+            for extra in (tmp_path, bak_path):
+                try:
+                    extra.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+
+def _assert_no_active_sessions_for_rotation() -> None:
+    """Block master key rotation while any browser window is open or locking its profile directory."""
+    if config.DB_PATH.is_file():
+        from . import db
+
+        with db.session() as conn:
+            if conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sessions'"
+            ).fetchone():
+                active = int(
+                    conn.execute(
+                        "SELECT COUNT(*) AS n FROM sessions WHERE state IN ('starting', 'running', 'stopping')"
+                    ).fetchone()["n"]
+                )
+                if active:
+                    raise ValueError(f"还有 {active} 个环境正在运行或启动中，请先关闭全部窗口后再轮换主密钥")
+
+    from . import chromium
+
+    for pdir in _discover_profile_dirs():
+        try:
+            owns = chromium.chromium_owns_directory(pdir)
+        except Exception:  # noqa: BLE001
+            owns = False
+        if owns:
+            raise ValueError(f"检测到环境目录 {pdir.name} 仍被浏览器进程占用，请先关闭窗口后再轮换主密钥")
+
+
 def recover_interrupted_rotation() -> bool:
     """Complete or clean up an interrupted two-phase key rotation safely.
 
@@ -510,29 +663,33 @@ def recover_interrupted_rotation() -> bool:
         return False
     active = _master_key()
     if pending == active:
+        _reconcile_cookie_files_for_key(active)
         _clear_pending_key()
         return False
+
+    sample: str | None = None
     if config.DB_PATH.is_file():
         from . import db
 
         with db.session() as conn:
             sample = _first_encrypted_sample_in_db(conn)
-        if sample is not None:
-            try:
-                Fernet(active).decrypt(sample[len(PREFIX):].encode("ascii"))
-                # Active key still decrypts the DB -> previous rotation crashed before DB commit.
-                _clear_pending_key()
-                return False
-            except (InvalidToken, ValueError, TypeError):
-                pass
-            try:
-                Fernet(pending).decrypt(sample[len(PREFIX):].encode("ascii"))
-                # Pending key decrypts the DB -> Phase 2 committed, crash occurred before Phase 3.
-                _persist_master_key(pending, prefer_existing_backend=True)
-                _clear_pending_key()
-                return True
-            except (InvalidToken, ValueError, TypeError):
-                pass
+    if sample is None:
+        sample = _first_encrypted_cookie_sample()
+
+    if sample is not None:
+        if _can_decrypt_token(sample, active):
+            # Active key still decrypts committed state -> previous rotation crashed before Phase 2 commit.
+            _reconcile_cookie_files_for_key(active, other_key=pending)
+            _clear_pending_key()
+            return False
+        if _can_decrypt_token(sample, pending):
+            # Pending key decrypts committed state -> Phase 2 committed, crash occurred before Phase 3.
+            _reconcile_cookie_files_for_key(pending, other_key=active)
+            _persist_master_key(pending, prefer_existing_backend=True)
+            _clear_pending_key()
+            return True
+
+    _reconcile_cookie_files_for_key(active, other_key=pending)
     _clear_pending_key()
     return False
 
@@ -764,21 +921,62 @@ def reset_master_key(*, confirm_data_loss: bool = False) -> dict[str, object]:
 
 
 def rotate_master_key() -> dict[str, object]:
-    """Generate a fresh Fernet master key and re-encrypt all database secrets with two-phase crash safety.
+    """Generate a fresh Fernet master key and re-encrypt all database secrets & profile ``.enc`` cookie files.
 
     Order of operations guarantees zero unrecoverable crash window:
-    1. Recover any previously interrupted rotation.
-    2. Snapshot SQLite to a 0600 pre-rotate backup.
+    1. Recover any previously interrupted rotation and verify zero running browser windows.
+    2. Validate & stage re-encrypted ``.enc`` cookie files (``portable``, ``pending``, ``quarantined``)
+       into ``.rotate-tmp`` alongside ``.pre-rotate.bak`` backups, and snapshot SQLite to a 0600 backup.
     3. Stage ``new_key`` in the separate pending slot while keeping ``old_key`` active.
-    4. Re-encrypt all SQLite secrets from ``old_key`` -> ``new_key`` inside a single atomic transaction.
+    4. Re-encrypt all SQLite secrets from ``old_key`` -> ``new_key`` inside ``BEGIN IMMEDIATE`` and
+       atomically ``os.replace`` every staged ``.rotate-tmp`` cookie file before committing.
     5. Promote ``new_key`` into the active master key slot.
-    6. Clear the pending staging slot.
+    6. Clean up ``.pre-rotate.bak`` cookie files and clear the pending staging slot.
     """
+    import json
     from . import backup, db
 
     recover_interrupted_rotation()
+    _assert_no_active_sessions_for_rotation()
     old_key = _master_key()
     new_key = Fernet.generate_key()
+
+    # Pre-validate and prepare every profile .enc cookie file in memory before mutating disk state.
+    cookie_plan: list[tuple[Path, Path, Path, bytes, bytes, tuple[int, int]]] = []
+    for pdir in _discover_profile_dirs():
+        for fname in _PORTABLE_COOKIE_FILENAMES:
+            target = pdir / fname
+            if target.is_symlink():
+                raise ValueError(f"检测到异常符号链接 Cookie 文件：{target}")
+            if not target.is_file():
+                continue
+            orig_stat = target.stat()
+            raw_bytes = target.read_bytes()
+            raw_text = raw_bytes.decode("utf-8", errors="strict").strip()
+            if not raw_text:
+                continue
+            if not is_encrypted(raw_text):
+                raise ValueError(f"Cookie 密文格式无效（{pdir.name}/{fname}），已中止轮换主密钥")
+            try:
+                plain = decrypt(raw_text, key=old_key)
+                parsed = json.loads(plain or "")
+            except Exception as exc:
+                raise ValueError(f"无法使用当前主密钥解密 Cookie 文件（{pdir.name}/{fname}），已中止轮换") from exc
+            if not isinstance(parsed, list):
+                raise ValueError(f"Cookie 密文内容结构异常（{pdir.name}/{fname}），已中止轮换")
+            reencrypted = encrypt(plain, key=new_key)
+            if not reencrypted:
+                raise ValueError(f"重加密 Cookie 文件失败（{pdir.name}/{fname}）")
+            cookie_plan.append(
+                (
+                    target,
+                    pdir / f"{fname}.rotate-tmp",
+                    pdir / f"{fname}.pre-rotate.bak",
+                    raw_bytes,
+                    reencrypted.encode("utf-8"),
+                    (orig_stat.st_atime_ns, orig_stat.st_mtime_ns),
+                )
+            )
 
     if config.DB_PATH.is_file():
         pre_bak = config.DB_PATH.with_name(config.DB_PATH.name + ".pre-rotate.bak")
@@ -788,26 +986,72 @@ def rotate_master_key() -> dict[str, object]:
         except OSError:
             pass
 
+    staged_cookie_files: list[tuple[Path, Path, Path]] = []
+    try:
+        for target, tmp_path, bak_path, orig_bytes, new_bytes, orig_ns in cookie_plan:
+            _write_atomic_bytes(bak_path, orig_bytes)
+            _write_atomic_bytes(tmp_path, new_bytes)
+            try:
+                os.utime(bak_path, ns=orig_ns)
+                os.utime(tmp_path, ns=orig_ns)
+            except OSError:
+                pass
+            staged_cookie_files.append((target, tmp_path, bak_path))
+    except BaseException:
+        for _, tmp_path, bak_path in staged_cookie_files:
+            tmp_path.unlink(missing_ok=True)
+            bak_path.unlink(missing_ok=True)
+        raise
+
     # Phase 1: stage new_key without overwriting active old_key
     _persist_pending_key(new_key)
 
-    # Phase 2: re-encrypt SQLite atomically using explicit new_key
+    # Phase 2: re-encrypt SQLite and atomically swap staged .enc cookie files
+    swapped_cookie_files: list[tuple[Path, Path]] = []
     try:
         if config.DB_PATH.is_file():
             with db.session() as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 backup._migrate_all_secrets(conn, old_key, target_key=new_key)
-    except Exception:
+                for target, tmp_path, bak_path in staged_cookie_files:
+                    os.replace(tmp_path, target)
+                    swapped_cookie_files.append((target, bak_path))
+        else:
+            for target, tmp_path, bak_path in staged_cookie_files:
+                os.replace(tmp_path, target)
+                swapped_cookie_files.append((target, bak_path))
+    except BaseException:
+        for target, bak_path in reversed(swapped_cookie_files):
+            try:
+                if bak_path.is_file():
+                    os.replace(bak_path, target)
+            except OSError:
+                pass
+        for _, tmp_path, bak_path in staged_cookie_files:
+            try:
+                tmp_path.unlink(missing_ok=True)
+                bak_path.unlink(missing_ok=True)
+            except OSError:
+                pass
         _clear_pending_key()
         raise
 
-    # Phase 3: promote new_key to active key storage (pending still holds new_key if interrupted here)
+    # Phase 3: promote new_key to active key storage (pending + .pre-rotate.bak still exist if interrupted here)
     backend = _persist_master_key(new_key, prefer_existing_backend=True)
 
-    # Phase 4: remove pending staging slot
+    # Phase 4: clean up per-cookie pre-rotate backups and pending staging slot
+    for _, _, bak_path in staged_cookie_files:
+        try:
+            bak_path.unlink(missing_ok=True)
+        except OSError:
+            pass
     _clear_pending_key()
     clear_master_key_cache()
-    return {"rotated": True, "backend": backend}
+    return {
+        "rotated": True,
+        "backend": backend,
+        "cookie_files_rotated": len(staged_cookie_files),
+    }
 
 
 def _fernet() -> Fernet:
@@ -849,7 +1093,8 @@ def decrypt(value: str | None, key: bytes | None = None) -> str | None:
                 except (InvalidToken, ValueError, TypeError):
                     pass
                 else:
-                    # Previous rotation committed SQLite (Phase 2) and crashed before Phase 3 completed.
+                    # Previous rotation committed Phase 2 and crashed before Phase 3 completed.
+                    _reconcile_cookie_files_for_key(pending)
                     _persist_master_key(pending, prefer_existing_backend=True)
                     _clear_pending_key()
                     return plaintext

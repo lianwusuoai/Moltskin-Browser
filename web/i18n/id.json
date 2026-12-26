@@ -5801,7 +5801,9 @@
     "仅已选环境": "Hanya Profil Terpilih",
     "全部存量环境": "Semua Profil yang Ada",
     "同步设为新建窗口默认档位": "Jadikan juga tingkat default untuk jendela baru",
-    "同步应用到全部存量窗口": "Terapkan ke Semua Jendela yang Ada"
+    "同步应用到全部存量窗口": "Terapkan ke Semua Jendela yang Ada",
+    "代理出口归属在线补查": "Pencarian ASN daring tambahan untuk IP keluar proxy",
+    "默认关闭（仅使用代理隧道探测结果与本地离线 MMDB 识别机房/家宽）；开启后仅在缺少 ASN 时经该代理自身 HTTPS 通道补查，绝不本机直连": "Nonaktif secara default (hanya memakai hasil pemeriksaan terowongan proxy dan MMDB luring lokal untuk mengenali datacenter/residensial); saat diaktifkan, hanya memeriksa ASN yang kurang lewat HTTPS melalui proxy itu sendiri, tidak pernah langsung dari IP host"
   },
   "tpl": [
     [

@@ -276,6 +276,7 @@ DEFAULTS = {
     "proxy_check_url": "https://ipinfo.io/json",
     "require_proxy_ok": False,
     "direct_ip_probe_enabled": True,
+    "proxy_external_intel_enabled": False,
     "proxy_relay_mode": "auto",
     "headless": False,
     "open_manager_on_launch": True,

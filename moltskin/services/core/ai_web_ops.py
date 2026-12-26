@@ -949,7 +949,7 @@ def check_ai_window(profile_id: str, *, probe_direct: bool = True) -> dict[str, 
     probe: dict[str, Any] = {}
     if proxy is not None:
         probe = proxy_checker.check_and_save(dict(proxy))
-    elif probe_direct:
+    elif probe_direct and bool(db.get_setting("direct_ip_probe_enabled", True)):
         try:
             probe = proxy_checker.check_direct_ip(force_refresh=False)
         except Exception as exc:  # noqa: BLE001

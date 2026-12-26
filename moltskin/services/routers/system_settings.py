@@ -559,6 +559,7 @@ def get_settings():
     data.setdefault("background_resident", True)
     data.setdefault("quit_on_last_window_close", True)
     data.setdefault("direct_ip_probe_enabled", True)
+    data.setdefault("proxy_external_intel_enabled", False)
     data.setdefault("proxy_relay_mode", "auto")
     data["system_proxy_url"] = proxy_settings.redact_proxy_url(proxy_checker._system_proxy_url())
     data.setdefault("widevine_cdm_mode", "off")
@@ -673,7 +674,12 @@ def put_settings(payload: dict[str, Any]):
     allowed = set(config.DEFAULTS)
     for key, value in payload.items():
         if key in allowed:
-            if key in ("quit_on_last_window_close", "direct_ip_probe_enabled", "auto_open_default_browser"):
+            if key in (
+                "quit_on_last_window_close",
+                "direct_ip_probe_enabled",
+                "proxy_external_intel_enabled",
+                "auto_open_default_browser",
+            ):
                 value = bool(value)
             elif key == "ui_mode":
                 value = "dark" if str(value or "").strip().lower() == "dark" else "light"

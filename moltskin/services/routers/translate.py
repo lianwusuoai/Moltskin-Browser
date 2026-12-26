@@ -32,14 +32,22 @@ def get_chrome_translate_language_list(key: str = ""):
 
 
 @router.get("/api/v1/native-translate/element.js")
-def get_native_translate_element_js():
+def get_native_translate_element_js(request: Request):
     """Serve Chromium's native Translate Isolated-World `element.js` shim."""
+    tr_key = request.headers.get("x-moltskin-translate-key", "") or request.query_params.get("tk", "")
+    if tr_key and not translator.verify_translate_token(tr_key):
+        raise HTTPException(401, detail={"code": "UNAUTHORIZED", "message": "无效的翻译访问令牌"})
+    if not tr_key and getattr(request.state, "auth", None) is None:
+        raise HTTPException(401, detail={"code": "UNAUTHORIZED", "message": "无效的翻译访问令牌"})
     _require_native_translate_enabled()
-    js_body = translator.render_native_element_js()
+    js_body = translator.render_native_element_js(bound_token=tr_key)
     return Response(
         content=js_body,
         media_type="application/javascript; charset=utf-8",
-        headers={"Cache-Control": "no-store"},
+        headers={
+            "Cache-Control": "no-store",
+            "Cross-Origin-Resource-Policy": "cross-origin",
+        },
     )
 
 
@@ -60,13 +68,16 @@ async def translate_native_batch(request: Request):
         raise HTTPException(422, detail={"code": "INVALID_JSON", "message": "请求体必须为对象"})
 
     tr_key = request.headers.get("x-moltskin-translate-key", "") or request.query_params.get("tk", "")
+    auth_ctx = getattr(request.state, "auth", None)
     token_pid = ""
     if tr_key:
         ok_tok, token_pid = translator.parse_translate_token(tr_key)
         if not ok_tok:
             raise HTTPException(401, detail={"code": "UNAUTHORIZED", "message": "无效的翻译访问令牌"})
-    else:
+    elif auth_ctx is not None:
         token_pid = str(payload.get("profile_id") or "").strip()
+    else:
+        raise HTTPException(401, detail={"code": "UNAUTHORIZED", "message": "无效的翻译访问令牌"})
 
     raw_texts = payload.get("texts")
     if not isinstance(raw_texts, list):
@@ -91,7 +102,7 @@ async def translate_native_batch(request: Request):
             strict_proxy=strict_px,
         )
         origin = request.headers.get("origin", "")
-        headers = {"Vary": "Origin"}
+        headers = {"Vary": "Origin", "Cross-Origin-Resource-Policy": "cross-origin"}
         if origin:
             headers["Access-Control-Allow-Origin"] = origin
         return JSONResponse(content={"data": result}, headers=headers)

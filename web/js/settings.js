@@ -253,6 +253,7 @@ async function loadSettings() {
     $("sProxyHealth").value = s.proxy_health_check_minutes ?? 30;
     $("sRequireProxy").value = String(s.require_proxy_ok ?? false);
     if ($("sDirectIpProbe")) $("sDirectIpProbe").value = String(s.direct_ip_probe_enabled !== false);
+    if ($("sProxyExternalIntel")) $("sProxyExternalIntel").value = String(Boolean(s.proxy_external_intel_enabled));
     state.directIpProbeEnabled = s.direct_ip_probe_enabled !== false;
     if ($("sProxyRelayMode")) $("sProxyRelayMode").value = s.proxy_relay_mode || "auto";
     syncProxyRelayStatusUi(s.system_proxy_url || null);
@@ -1184,6 +1185,7 @@ $("saveSettings").onclick = async () => {
       proxy_health_check_minutes: Number($("sProxyHealth").value) || 0,
       require_proxy_ok: $("sRequireProxy").value === "true",
       direct_ip_probe_enabled: $("sDirectIpProbe") ? $("sDirectIpProbe").value === "true" : true,
+      proxy_external_intel_enabled: $("sProxyExternalIntel") ? $("sProxyExternalIntel").value === "true" : false,
       proxy_relay_mode: $("sProxyRelayMode") ? $("sProxyRelayMode").value : "auto",
       port_scan_protection: $("sPortScan").value === "true",
       port_scan_allowlist: $("sPortScanAllow").value.trim(),

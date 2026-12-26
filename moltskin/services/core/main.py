@@ -35,6 +35,7 @@ from . import (
     secret_store,
     selftest,
     task_state,
+    translator,
     updater,
     workspace_defaults,
 )
@@ -214,6 +215,7 @@ async def lifespan(app: FastAPI):
             except OSError:
                 pass
         extensions_loader.run_shutdown_hooks(app)
+        translator.stop_translate_gateway()
         bitbrowser_compat.bridge.stop()
         adspower_compat.bridge.stop()
         memory_governor.stop()
@@ -247,10 +249,10 @@ async def auth_middleware(request: Request, call_next):
 
     is_native_translate = False
     if path in ("/api/v1/native-translate/element.js", "/api/v1/native-translate/batch"):
-        from . import translator
-
         tr_key = request.headers.get("x-moltskin-translate-key", "") or request.query_params.get("tk", "")
         is_native_translate = translator.verify_translate_token(tr_key)
+    elif path == "/translate_a/l":
+        is_native_translate = translator.verify_translate_token(request.query_params.get("key", ""))
 
     has_query_auth = verify_token_constant_time(query_tok, expected_tok)
     auth_ctx, auth_err = resolve_bearer_token(auth)
@@ -262,14 +264,23 @@ async def auth_middleware(request: Request, call_next):
         return JSONResponse(
             status_code=403,
             content={"error": {"code": "HOST_NOT_ALLOWED", "message": "非法的 Host 请求头"}},
+            headers={"Cross-Origin-Resource-Policy": "same-origin"},
         )
 
-    # 2. Cross-origin protection for browser-initiated requests
+    # 2. Cross-origin & Fetch-Metadata protection against external website port/asset fingerprinting
     origin_header = request.headers.get("origin", "")
     if origin_header and not is_native_translate and not is_allowed_origin(origin_header):
         return JSONResponse(
             status_code=403,
             content={"error": {"code": "ORIGIN_NOT_ALLOWED", "message": "禁止跨站 Origin 访问本地服务"}},
+            headers={"Cross-Origin-Resource-Policy": "same-origin"},
+        )
+    sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if sec_fetch_site == "cross-site" and not is_native_translate:
+        return JSONResponse(
+            status_code=403,
+            content={"error": {"code": "CROSS_SITE_NOT_ALLOWED", "message": "禁止跨站网页探测本地控制服务"}},
+            headers={"Cross-Origin-Resource-Policy": "same-origin"},
         )
 
     # 3. Constant-time Bearer token & scoped ACL gate for /api/v1/*
@@ -337,6 +348,8 @@ async def auth_middleware(request: Request, call_next):
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
+    if not is_native_translate:
+        response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
     if path == "/" or path.startswith("/api/v1"):
         response.headers.setdefault("Cache-Control", "no-store")
     if path.startswith("/api/v1"):

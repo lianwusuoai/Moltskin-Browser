@@ -35,7 +35,8 @@ PROBE_CHANNELS: dict[str, tuple[str, ...]] = {
         "https://checkip.amazonaws.com",
     ),
     "ipapi": (
-        "http://ip-api.com/json/?fields=status,countryCode,regionName,city,lat,lon,timezone,query,isp,org,as,hosting,proxy,mobile",
+        "https://ipwhois.app/json/",
+        "https://ip.decodo.com/json?provider=IPinfo",
         "https://ipinfo.io/json",
         "https://api64.ipify.org?format=json",
     ),
@@ -201,9 +202,24 @@ def classify_ip_org(org: str | None) -> tuple[str, str]:
     return ("residential_isp", IP_TYPE_LABELS["residential_isp"])
 
 
-def _lookup_ip_intel(exit_ip: str) -> dict[str, Any]:
-    """Best-effort fast ASN + hosting/proxy/mobile intelligence lookup for an exit IP."""
+def _lookup_ip_intel(
+    exit_ip: str,
+    *,
+    proxy_url: str | None = None,
+    require_proxy: bool = False,
+) -> dict[str, Any]:
+    """Optional HTTPS-only ASN/ISP enrichment routed strictly through the target proxy tunnel.
+
+    Disabled by default (``proxy_external_intel_enabled = False``) so proxy purity checks rely
+    exclusively on the primary HTTPS probe's in-band ``org``/``isp`` field plus the local offline
+    MMDB without making extra third-party queries. When explicitly enabled, never uses plaintext
+    HTTP and never falls back to the host's direct IP when checking a proxy (``require_proxy=True``).
+    """
     if not exit_ip or os.environ.get("PYTEST_CURRENT_TEST"):
+        return {}
+    if not bool(db.get_setting("proxy_external_intel_enabled", False)):
+        return {}
+    if require_proxy and not proxy_url:
         return {}
     now = time.monotonic()
     with _INTEL_CACHE_LOCK:
@@ -211,25 +227,40 @@ def _lookup_ip_intel(exit_ip: str) -> dict[str, Any]:
         if cached and (now - cached[0]) < 1800.0:
             return dict(cached[1])
     try:
-        url = f"http://ip-api.com/json/{quote(exit_ip)}?fields=status,isp,org,as,mobile,proxy,hosting"
-        with httpx.Client(timeout=2.4, trust_env=False) as client:
-            resp = client.get(url, headers={"Accept": "application/json", "User-Agent": "curl/8.7.1"})
-            if resp.status_code != 200:
+        url = f"https://ipinfo.io/{quote(exit_ip)}/json"
+        with routed_proxy_url(proxy_url) as eff_proxy:
+            if require_proxy and not eff_proxy:
                 return {}
-            data = resp.json()
-            if not isinstance(data, dict) or data.get("status") != "success":
-                return {}
-            intel = {
-                "isp_org": _str_field(data.get("isp")) or _str_field(data.get("org")) or _str_field(data.get("as")),
-                "is_hosting": bool(data.get("hosting")),
-                "is_proxy": bool(data.get("proxy")),
-                "is_mobile": bool(data.get("mobile")),
+            client_kw: dict[str, Any] = {
+                "timeout": 2.8,
+                "trust_env": False,
+                "follow_redirects": True,
+                "headers": {"Accept": "application/json", "User-Agent": "curl/8.7.1"},
             }
-            with _INTEL_CACHE_LOCK:
-                if len(_INTEL_CACHE) > 256:
-                    _INTEL_CACHE.clear()
-                _INTEL_CACHE[exit_ip] = (now, intel)
-            return dict(intel)
+            if eff_proxy:
+                client_kw["proxy"] = eff_proxy
+            with httpx.Client(**client_kw) as client:
+                resp = client.get(url)
+                if resp.status_code != 200:
+                    return {}
+                data = resp.json()
+                if not isinstance(data, dict):
+                    return {}
+                org_val = _str_field(data.get("org")) or _str_field(data.get("isp")) or _str_field(data.get("as"))
+                if not org_val:
+                    return {}
+                ip_type, _ = classify_ip_org(org_val)
+                intel = {
+                    "isp_org": org_val,
+                    "is_hosting": True if ip_type == "datacenter" else None,
+                    "is_proxy": None,
+                    "is_mobile": True if ip_type == "mobile" else None,
+                }
+                with _INTEL_CACHE_LOCK:
+                    if len(_INTEL_CACHE) > 256:
+                        _INTEL_CACHE.clear()
+                    _INTEL_CACHE[exit_ip] = (now, intel)
+                return dict(intel)
     except Exception:  # noqa: BLE001
         return {}
 
@@ -293,8 +324,10 @@ def _parse_probe_response(response: httpx.Response) -> dict[str, Any]:
         payload = response.json()
         if not isinstance(payload, dict):
             raise ValueError("探测接口 JSON 响应无效")
+        if payload.get("success") is False or payload.get("status") == "fail":
+            raise ValueError(str(payload.get("message") or "探测接口返回失败状态"))
 
-        # Support both flat IPinfo / ip-api payloads AND nested Decodo payloads:
+        # Support flat IPinfo / ipwhois payloads AND nested Decodo payloads:
         # e.g. {"ip": {"ip": "48.45.79.140"}, "country": {"code": "US"}, "city": {"name": "..."}, "location": {...}}
         ip_field = payload.get("ip")
         if isinstance(ip_field, dict):
@@ -309,7 +342,7 @@ def _parse_probe_response(response: httpx.Response) -> dict[str, Any]:
         if isinstance(country_field, dict):
             country = _str_field(country_field.get("code") or country_field.get("iso_code"))
         else:
-            country = _str_field(country_field) or _str_field(payload.get("countryCode"))
+            country = _str_field(payload.get("country_code")) or _str_field(payload.get("countryCode")) or _str_field(country_field)
             if country and len(country) > 2 and isinstance(payload.get("country_code"), str):
                 country = _str_field(payload.get("country_code"))
 
@@ -326,25 +359,39 @@ def _parse_probe_response(response: httpx.Response) -> dict[str, Any]:
             city = _str_field(city_field)
 
         location_obj = payload.get("location") if isinstance(payload.get("location"), dict) else {}
+        tz_raw = payload.get("timezone")
+        tz_obj = tz_raw if isinstance(tz_raw, dict) else {}
         timezone = (
-            _str_field(payload.get("timezone"))
+            _str_field(tz_raw)
+            or _str_field(tz_obj.get("id"))
             or _str_field(location_obj.get("time_zone"))
             or _str_field(location_obj.get("timezone"))
         )
 
         coords = geoip.parse_loc_pair(payload.get("loc"))
         if coords is None:
-            lat = payload.get("lat") if payload.get("lat") is not None else location_obj.get("latitude")
-            lon = payload.get("lon") if payload.get("lon") is not None else location_obj.get("longitude")
+            lat = (
+                payload.get("lat")
+                if payload.get("lat") is not None
+                else (payload.get("latitude") if payload.get("latitude") is not None else location_obj.get("latitude"))
+            )
+            lon = (
+                payload.get("lon")
+                if payload.get("lon") is not None
+                else (payload.get("longitude") if payload.get("longitude") is not None else location_obj.get("longitude"))
+            )
             if isinstance(lat, (int, float)) and isinstance(lon, (int, float)):
                 coords = geoip.parse_loc_pair(f"{lat},{lon}")
 
         asn_obj = payload.get("asn") if isinstance(payload.get("asn"), dict) else {}
+        conn_obj = payload.get("connection") if isinstance(payload.get("connection"), dict) else {}
         isp_org = (
             _str_field(payload.get("org"))
             or _str_field(payload.get("isp"))
             or _str_field(payload.get("as"))
             or _str_field(asn_obj.get("name"))
+            or _str_field(conn_obj.get("org"))
+            or _str_field(conn_obj.get("isp"))
         )
 
         return {
@@ -372,7 +419,14 @@ def _probe_urls_for_channel(channel: str | None) -> list[str]:
     return [configured] + [u for u in defaults if u != configured]
 
 
-def _enrich_with_local_geo(parsed: dict[str, Any], latency_ms: int, *, allow_external_intel: bool = True) -> dict[str, Any]:
+def _enrich_with_local_geo(
+    parsed: dict[str, Any],
+    latency_ms: int,
+    *,
+    allow_external_intel: bool = True,
+    proxy_url: str | None = None,
+    require_proxy: bool = False,
+) -> dict[str, Any]:
     exit_ip = parsed["exit_ip"]
     country = parsed.get("country")
     region = parsed.get("region")
@@ -401,8 +455,8 @@ def _enrich_with_local_geo(parsed: dict[str, Any], latency_ms: int, *, allow_ext
     is_hosting = parsed.get("is_hosting")
     is_proxy = parsed.get("is_proxy")
     is_mobile = parsed.get("is_mobile")
-    if allow_external_intel and (is_hosting is None or not isp_org):
-        intel = _lookup_ip_intel(exit_ip)
+    if allow_external_intel and not isp_org:
+        intel = _lookup_ip_intel(exit_ip, proxy_url=proxy_url, require_proxy=require_proxy)
         if intel:
             isp_org = isp_org or intel.get("isp_org")
             if is_hosting is None:
@@ -740,7 +794,13 @@ def check_proxy(
         )
         return failed
 
-    result = _enrich_with_local_geo(parsed, latency_ms, allow_external_intel=(channel or "").strip().lower() != "ipify")
+    result = _enrich_with_local_geo(
+        parsed,
+        latency_ms,
+        allow_external_intel=(channel or "").strip().lower() != "ipify",
+        proxy_url=proxy_url,
+        require_proxy=True,
+    )
     result["via_system_proxy"] = via_system_proxy
     result["system_proxy"] = proxy_settings.redact_proxy_url(sys_proxy) if via_system_proxy else None
     return result
@@ -782,6 +842,8 @@ def has_fresh_direct_ip_failure(
 def warm_direct_ip_async(channel: str = "ipinfo") -> None:
     """Refresh the host direct-IP cache asynchronously in a single deduplicated daemon thread."""
     global _direct_warm_inflight
+    if not bool(db.get_setting("direct_ip_probe_enabled", True)):
+        return
     with _direct_warm_lock:
         if _direct_warm_inflight:
             return
@@ -984,7 +1046,13 @@ def check_system_proxy(*, channel: str = "ipinfo", timeout: float = 5.0) -> dict
             "latency_ms": None,
             "error": last_error or f"无法通过系统代理（{redacted}）访问外网",
         }
-    result = _enrich_with_local_geo(parsed, latency_ms, allow_external_intel=(chan != "ipify"))
+    result = _enrich_with_local_geo(
+        parsed,
+        latency_ms,
+        allow_external_intel=(chan != "ipify"),
+        proxy_url=sys_proxy,
+        require_proxy=True,
+    )
     result["configured"] = True
     result["system_proxy"] = redacted
     return result

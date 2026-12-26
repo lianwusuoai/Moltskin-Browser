@@ -5804,7 +5804,9 @@
     "仅已选环境": "Selected Profiles Only",
     "全部存量环境": "All Existing Profiles",
     "同步设为新建窗口默认档位": "Also set as default tier for new windows",
-    "同步应用到全部存量窗口": "Apply to All Existing Windows"
+    "同步应用到全部存量窗口": "Apply to All Existing Windows",
+    "代理出口归属在线补查": "Online ASN enrichment for proxy exit IPs",
+    "默认关闭（仅使用代理隧道探测结果与本地离线 MMDB 识别机房/家宽）；开启后仅在缺少 ASN 时经该代理自身 HTTPS 通道补查，绝不本机直连": "Off by default (uses only in-band proxy probe data and local offline MMDB to classify datacenter vs. residential IPs); when enabled, queries missing ASN data over HTTPS strictly through that proxy itself, never via direct host IP"
   },
   "tpl": [
     [

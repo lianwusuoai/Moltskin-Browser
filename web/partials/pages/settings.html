@@ -589,6 +589,15 @@
 
                 <div class="st-row">
                   <div class="st-row-info">
+                    <span class="st-row-label">代理出口归属在线补查</span>
+                    <span class="st-row-desc">默认关闭（仅使用代理隧道探测结果与本地离线 MMDB 识别机房/家宽）；开启后仅在缺少 ASN 时经该代理自身 HTTPS 通道补查，绝不本机直连</span>
+                  </div>
+                  <select class="st-sr-select" id="sProxyExternalIntel" tabindex="-1"><option value="false">否</option><option value="true">是</option></select>
+                  <button type="button" class="st-switch" role="switch" aria-checked="false" data-bind-select="sProxyExternalIntel" aria-label="代理出口归属在线补查"></button>
+                </div>
+
+                <div class="st-row">
+                  <div class="st-row-info">
                     <label class="st-row-label" for="sProxyRelayMode">使用系统代理连接代理 <span class="st-rec-pill">推荐</span></label>
                     <span class="st-row-desc">当海外代理禁止国内直连时，自动经本机系统代理（Clash / Surge / v2rayN 等）建立链式隧道连接目标代理，无需开启 TUN 模式</span>
                     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px">

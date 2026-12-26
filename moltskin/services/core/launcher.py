@@ -983,9 +983,15 @@ def _launch_impl(
             tr_cfg = translator.get_translate_config()
             native_tr_on = bool(tr_cfg.get("enabled", True))
             native_tr_lang = str(tr_cfg.get("target_lang") or "zh-CN")
-            native_tr_token = translator.get_translate_token(profile_id) if native_tr_on else ""
-            native_tr_url = translator.native_translate_script_url(profile_id=profile_id) if native_tr_on else ""
-            native_tr_origin = translator.native_translate_security_origin() if native_tr_on else ""
+            if native_tr_on:
+                gw_port = translator.ensure_translate_gateway()
+                native_tr_token = translator.get_translate_token(profile_id)
+                native_tr_url = translator.native_translate_script_url(port=gw_port, profile_id=profile_id)
+                native_tr_origin = translator.native_translate_security_origin(port=gw_port)
+            else:
+                native_tr_token = ""
+                native_tr_url = ""
+                native_tr_origin = ""
         except Exception:  # noqa: BLE001 - never block browser launch if translate config fails
             native_tr_on = False
             native_tr_lang = "zh-CN"

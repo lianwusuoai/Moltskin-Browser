@@ -434,34 +434,38 @@ def test_issue93_font_filter_locale_linkage_and_mobile_isolation():
     assert FONT_FILTER_PROFILES_CAPABILITY in caps
     assert LOCALE_CAPABILITY in caps
 
-    probe_js = """async (families) => {
+    probe_js = """(families) => {
       const ctx = document.createElement('canvas').getContext('2d');
-      const w = fam => {
-        ctx.font = '24px ' + JSON.stringify(fam) + ', monospace';
-        return ctx.measureText('mmmmmmmmmmlli中文').width;
+      const sample = 'mmmmmmmmmmlli中文Wg01';
+      const measure = (fam, fallback) => {
+        ctx.font = '24px ' + JSON.stringify(fam) + ', ' + fallback;
+        return ctx.measureText(sample).width;
       };
-      const mono = w('monospace');
+      const baseMono = measure('__moltskin_nonexistent_font__', 'monospace');
+      const baseSerif = measure('__moltskin_nonexistent_font__', 'serif');
+      const baseSans = measure('__moltskin_nonexistent_font__', 'sans-serif');
       const out = {};
       for (const f of families) {
-        let localOk = false;
-        try {
-          const face = new FontFace(f, `local("${f}")`);
-          await Promise.race([
-            face.load(),
-            new Promise((_, reject) => setTimeout(() => reject(new Error('font_timeout')), 300)),
-          ]);
-          localOk = face.status === 'loaded';
-        } catch (_) {}
-        out[f] = localOk || (w(f) !== mono);
+        out[f] = (
+          measure(f, 'monospace') !== baseMono
+          || measure(f, 'serif') !== baseSerif
+          || measure(f, 'sans-serif') !== baseSans
+        );
       }
       return out;
     }"""
 
     def check_fonts(args: list[str], families: list[str]) -> dict[str, bool]:
         with sync_playwright() as driver:
-            browser = driver.chromium.launch(executable_path=str(binary), headless=True, args=args)
+            browser = driver.chromium.launch(
+                executable_path=str(binary),
+                headless=True,
+                args=[*args, "--disable-audio-output"],
+                timeout=15000,
+            )
             try:
                 page = browser.new_page()
+                page.set_default_timeout(8000)
                 page.set_content("<html><body>font test</body></html>")
                 return page.evaluate(probe_js, families)
             finally:
@@ -476,11 +480,45 @@ def test_issue93_font_filter_locale_linkage_and_mobile_isolation():
     for mac_only in ("PingFang SC", "Chalkduster", "Zapfino", "Lucida Grande"):
         assert android_res[mac_only] is False, (mac_only, android_res)
 
-    # 2) Locale linkage on macOS: across 5 non-factory seeds, zh-CN enables significantly more
-    #    Chinese optional packages than en-US!
-    zh_opts = ["STFangsong", "STKaiti", "Kaiti SC", "Baoli SC", "Hannotate SC", "HanziPen SC", "Lantinghei SC", "Yuanti SC"]
-    unfiltered = check_fonts([], zh_opts)
-    installed_zh = [f for f in zh_opts if unfiltered[f]]
+    # 2) Locale linkage on macOS: ONLY probe optional Chinese families that are physically present
+    #    on disk (on headless macOS 15 CI VMs, un-downloaded MobileAsset cloud stub fonts would
+    #    otherwise block CoreText inside fontd XPC waiting for a Font Book GUI confirmation).
+    zh_file_tokens = {
+        "STFangsong": ("fangsong",),
+        "STKaiti": ("stkaiti", "kaiti"),
+        "Kaiti SC": ("kaiti",),
+        "Baoli SC": ("baoli",),
+        "Hannotate SC": ("hannotate",),
+        "HanziPen SC": ("hanzipen",),
+        "Lantinghei SC": ("lantinghei", "lanting"),
+        "Yuanti SC": ("yuanti",),
+    }
+    font_roots = (
+        Path("/System/Library/Fonts"),
+        Path("/Library/Fonts"),
+        Path.home() / "Library" / "Fonts",
+        Path("/System/Library/AssetsV2/com_apple_MobileAsset_Font7"),
+    )
+    disk_font_files: list[str] = []
+    for root in font_roots:
+        if not root.is_dir():
+            continue
+        try:
+            for p in root.rglob("*"):
+                if p.suffix.lower() in (".ttf", ".ttc", ".otf") and p.is_file():
+                    disk_font_files.append(p.name.lower())
+        except OSError:
+            continue
+    zh_opts = [
+        fam
+        for fam, toks in zh_file_tokens.items()
+        if any(tok in fn for fn in disk_font_files for tok in toks)
+    ]
+    if len(zh_opts) >= 3:
+        unfiltered = check_fonts([], zh_opts)
+        installed_zh = [f for f in zh_opts if unfiltered[f]]
+    else:
+        installed_zh = []
     if len(installed_zh) >= 3:
         zh_hits = 0
         en_hits = 0

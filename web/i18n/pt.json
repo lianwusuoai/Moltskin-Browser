@@ -5801,7 +5801,9 @@
     "仅已选环境": "Apenas perfis selecionados",
     "全部存量环境": "Todos os perfis existentes",
     "同步设为新建窗口默认档位": "Definir também como padrão para novas janelas",
-    "同步应用到全部存量窗口": "Aplicar a todas as janelas existentes"
+    "同步应用到全部存量窗口": "Aplicar a todas as janelas existentes",
+    "代理出口归属在线补查": "Consulta online complementar de ASN do IP de saída do proxy",
+    "默认关闭（仅使用代理隧道探测结果与本地离线 MMDB 识别机房/家宽）；开启后仅在缺少 ASN 时经该代理自身 HTTPS 通道补查，绝不本机直连": "Desativado por padrão (usa apenas o retorno do túnel do proxy e o MMDB offline local para identificar datacenter/residencial); quando ativado, consulta o ASN ausente via HTTPS estritamente pelo próprio proxy, nunca pelo IP real da máquina"
   },
   "tpl": [
     [

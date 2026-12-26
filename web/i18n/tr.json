@@ -5801,7 +5801,9 @@
     "仅已选环境": "Yalnızca Seçili Profiller",
     "全部存量环境": "Mevcut Tüm Profiller",
     "同步设为新建窗口默认档位": "Yeni pencereler için varsayılan seviye olarak da ayarla",
-    "同步应用到全部存量窗口": "Mevcut Tüm Pencerelere Uygula"
+    "同步应用到全部存量窗口": "Mevcut Tüm Pencerelere Uygula",
+    "代理出口归属在线补查": "Proxy çıkış IP'si için çevrimiçi ek ASN sorgusu",
+    "默认关闭（仅使用代理隧道探测结果与本地离线 MMDB 识别机房/家宽）；开启后仅在缺少 ASN 时经该代理自身 HTTPS 通道补查，绝不本机直连": "Varsayılan kapalı (veri merkezi/ev interneti ayrımı için yalnızca proxy tüneli yanıtını ve yerel çevrimdışı MMDB'yi kullanır); açıldığında eksik ASN bilgisini HTTPS üzerinden yalnızca ilgili proxy üzerinden sorgular, asla ana bilgisayar IP'siyle doğrudan bağlanmaz"
   },
   "tpl": [
     [

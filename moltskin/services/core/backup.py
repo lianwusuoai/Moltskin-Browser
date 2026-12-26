@@ -468,7 +468,7 @@ def _migrate_all_secrets(
 
     if "profiles" in tables:
         pcols = {row[1] for row in conn.execute("PRAGMA table_info(profiles)")}
-        for col in ("account_password", "totp_secret"):
+        for col in ("account_password", "totp_secret", "email_oauth_enc"):
             if col not in pcols:
                 continue
             for pid, raw_val in conn.execute(

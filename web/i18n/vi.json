@@ -5801,7 +5801,9 @@
     "仅已选环境": "Chỉ hồ sơ đã chọn",
     "全部存量环境": "Tất cả hồ sơ hiện có",
     "同步设为新建窗口默认档位": "Đặt làm mặc định cho cửa sổ mới",
-    "同步应用到全部存量窗口": "Áp dụng cho tất cả cửa sổ hiện có"
+    "同步应用到全部存量窗口": "Áp dụng cho tất cả cửa sổ hiện có",
+    "代理出口归属在线补查": "Tra cứu ASN trực tuyến bổ sung cho IP đầu ra proxy",
+    "默认关闭（仅使用代理隧道探测结果与本地离线 MMDB 识别机房/家宽）；开启后仅在缺少 ASN 时经该代理自身 HTTPS 通道补查，绝不本机直连": "Mặc định tắt (chỉ dùng kết quả dò qua đường hầm proxy và MMDB ngoại tuyến cục bộ để phân loại datacenter/dân cư); khi bật chỉ truy vấn ASN còn thiếu qua HTTPS đi qua chính proxy đó, tuyệt đối không kết nối trực tiếp từ IP máy chủ"
   },
   "tpl": [
     [
